@@ -1,0 +1,31 @@
+name: build-pack
+# Push to main: rebuild themes-more/dist with the engine's pack builder and commit it if it changed.
+# Apps download themes-more/dist (raw.githubusercontent.com), so this repository must be PUBLIC for "More looks" to work.
+on:
+  push:
+    branches: [main]
+    paths: ['themes-more/themes/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: TurboNZL/turboengine, path: engine }
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+        working-directory: engine/themes
+      - run: node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/build-pack.mjs ../../themes-more
+        working-directory: engine/themes
+      - name: Commit the built files
+        run: |
+          git config user.name "turboengine-extras build"
+          git config user.email "actions@users.noreply.github.com"
+          git add themes-more/dist
+          if git diff --cached --quiet; then echo "dist/ is current"; else git commit -m "Build themes-more/dist [skip ci]" && git push; fi
