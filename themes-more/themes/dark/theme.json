@@ -9,7 +9,6 @@
       "bg": [222, 47, 5],
       "primary": [217, 91, 55],
       "motif": "grid",
-      "group": "colour",
       "pair": "daylight",
       "order": 50
     }

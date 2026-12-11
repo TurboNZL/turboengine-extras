@@ -42,7 +42,6 @@
         "border": "#e3b3b9",
         "input": "#d99aa5"
       },
-      "group": "platform",
       "order": 440,
       "wallpaper": {
         "bg": [340, 75, 91],
@@ -68,7 +67,6 @@
         "border": "#5a2a49",
         "input": "#b45c8c"
       },
-      "group": "platform",
       "order": 450,
       "wallpaper": {
         "bg": [326, 52, 14],

@@ -28,7 +28,6 @@
         "border": "#d8d8dc",
         "input": "#cfcfd4"
       },
-      "group": "platform",
       "order": 200
     },
     {
@@ -49,7 +48,6 @@
         "border": "#3d3d3d",
         "input": "#4a4a4a"
       },
-      "group": "platform",
       "order": 210
     }
   ]

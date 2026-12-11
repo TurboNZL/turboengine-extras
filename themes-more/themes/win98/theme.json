@@ -27,7 +27,6 @@
         "border": "#808080",
         "input": "#808080"
       },
-      "group": "platform",
       "order": 310,
       "source": "Classic: teal desktop, #c0c0c0 windows, navy title bars"
     }

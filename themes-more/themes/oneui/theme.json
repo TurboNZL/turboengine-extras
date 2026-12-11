@@ -35,7 +35,6 @@
         "border": "#e0e0e6",
         "input": "#e8e8ec"
       },
-      "group": "inspired",
       "order": 600
     },
     {
@@ -56,7 +55,6 @@
         "border": "#2a2a2e",
         "input": "#2a2a2e"
       },
-      "group": "inspired",
       "order": 610
     }
   ]

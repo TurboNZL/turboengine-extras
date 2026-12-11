@@ -28,7 +28,6 @@
         "border": "#46465e",
         "input": "#5a5a72"
       },
-      "group": "platform",
       "order": 370,
       "source": "Winamp 2.x: bluish metal chrome, a black playlist with #00ff00 text and #000080 selection (the skin's pledit.txt defaults)"
     }

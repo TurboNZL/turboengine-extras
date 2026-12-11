@@ -1,0 +1,28 @@
+{
+  "id": "teal",
+  "label": "Teal",
+  "palettes": [
+    {
+      "id": "teal",
+      "label": "Teal",
+      "mode": "dark",
+      "bg": [180, 18, 8],
+      "primary": [170, 72, 46],
+      "motif": "grid",
+      "pair": "teal-light",
+      "note": "Teal on near-black",
+      "order": 4
+    },
+    {
+      "id": "teal-light",
+      "label": "Teal light",
+      "mode": "light",
+      "bg": [170, 30, 96],
+      "primary": [173, 80, 28],
+      "motif": "grid",
+      "pair": "teal",
+      "note": "A deep teal on pale paper",
+      "order": 24
+    }
+  ]
+}

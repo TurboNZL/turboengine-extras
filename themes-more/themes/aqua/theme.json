@@ -28,7 +28,6 @@
         "border": "#a5a5a5",
         "input": "#7f7f7f"
       },
-      "group": "platform",
       "order": 340,
       "source": "Aqua: #ececec chrome, white content, #3875d7 selection (the classic Mac OS X list highlight)"
     }

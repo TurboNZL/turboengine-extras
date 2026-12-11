@@ -33,7 +33,6 @@
         "positive": "#10b981",
         "negative": "#ef4444"
       },
-      "group": "platform",
       "order": 500,
       "source": "The first version of the app: Tailwind zinc on near-black (zinc-950 page, zinc-900 fields, zinc-800 borders, zinc-500 captions), blue-600 buttons"
     }

@@ -27,7 +27,6 @@
         "border": "#aca899",
         "input": "#7f9db9"
       },
-      "group": "platform",
       "order": 300,
       "source": "Luna (blue): #ece9d8 dialogs, white inputs, #0054e3 title bars"
     }

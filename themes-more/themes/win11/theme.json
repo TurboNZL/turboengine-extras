@@ -34,7 +34,6 @@
         "border": "#e0e0e0",
         "input": "#c9c9c9"
       },
-      "group": "platform",
       "order": 240
     },
     {
@@ -55,7 +54,6 @@
         "border": "#3b3b3b",
         "input": "#5a5a5a"
       },
-      "group": "platform",
       "order": 250
     }
   ]

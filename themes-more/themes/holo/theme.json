@@ -20,7 +20,6 @@
         "border": "#2e2e2e",
         "input": "#4d4d4d"
       },
-      "group": "platform",
       "order": 350,
       "source": "Holo: the Android 4 palette. Blue #33b5e5 / #0099cc, black \"background_dark\", greys #1a1a1a / #333"
     },
@@ -42,7 +41,6 @@
         "border": "#d0d0d0",
         "input": "#a8a8a8"
       },
-      "group": "platform",
       "order": 360
     }
   ]

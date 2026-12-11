@@ -40,7 +40,6 @@
         "border": "#2d4078",
         "input": "#5f7bab"
       },
-      "group": "platform",
       "order": 460,
       "source": "Read off screenshots (Epic does not publish its UI colours). Ch 1: muted slate blue with WHITE type, a dark navy top bar, pale lavender buttons with dark labels, cream \"selected\" and a soft yellow edge"
     }

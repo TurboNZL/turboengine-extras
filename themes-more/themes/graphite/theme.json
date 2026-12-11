@@ -10,7 +10,6 @@
       "primary": [213, 60, 58],
       "motif": "grid",
       "step": 0.9,
-      "group": "colour",
       "order": 120
     }
   ]

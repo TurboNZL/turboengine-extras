@@ -34,7 +34,6 @@
         "border": "#8fa9c8",
         "input": "#7b8da3"
       },
-      "group": "platform",
       "order": 280,
       "source": "Aero: pale glass blue desktop, #f0f0f0 control surfaces, #3399ff selection, #707070 control borders"
     },
@@ -56,7 +55,6 @@
         "border": "#33506f",
         "input": "#3d5a7b"
       },
-      "group": "platform",
       "order": 290,
       "source": "A darkened Aero: smoked-glass navy with the same blue highlights"
     }

@@ -9,7 +9,6 @@
       "bg": [160, 35, 5],
       "primary": [152, 69, 38],
       "motif": "peaks",
-      "group": "colour",
       "order": 80
     }
   ]

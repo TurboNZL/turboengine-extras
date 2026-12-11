@@ -1,0 +1,28 @@
+{
+  "id": "amber",
+  "label": "Amber",
+  "palettes": [
+    {
+      "id": "amber",
+      "label": "Amber",
+      "mode": "dark",
+      "bg": [36, 22, 7],
+      "primary": [39, 100, 56],
+      "motif": "hills",
+      "pair": "amber-light",
+      "note": "Amber on warm near-black",
+      "order": 3
+    },
+    {
+      "id": "amber-light",
+      "label": "Amber light",
+      "mode": "light",
+      "bg": [40, 45, 96],
+      "primary": [35, 95, 44],
+      "motif": "hills",
+      "pair": "amber",
+      "note": "A deep amber on warm paper",
+      "order": 23
+    }
+  ]
+}

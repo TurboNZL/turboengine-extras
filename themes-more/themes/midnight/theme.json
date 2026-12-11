@@ -9,7 +9,6 @@
       "bg": [232, 50, 6],
       "primary": [243, 85, 67],
       "motif": "stars",
-      "group": "colour",
       "order": 60
     }
   ]

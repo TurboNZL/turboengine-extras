@@ -1,0 +1,28 @@
+{
+  "id": "lime",
+  "label": "Lime",
+  "palettes": [
+    {
+      "id": "lime",
+      "label": "Lime",
+      "mode": "dark",
+      "bg": [80, 16, 7],
+      "primary": [79, 72, 52],
+      "motif": "grid",
+      "pair": "lime-light",
+      "note": "Lime on near-black",
+      "order": 5
+    },
+    {
+      "id": "lime-light",
+      "label": "Lime light",
+      "mode": "light",
+      "bg": [80, 35, 96],
+      "primary": [82, 78, 28],
+      "motif": "grid",
+      "pair": "lime",
+      "note": "A deep lime on pale paper",
+      "order": 25
+    }
+  ]
+}
