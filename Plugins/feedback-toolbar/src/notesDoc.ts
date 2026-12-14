@@ -7,6 +7,14 @@
  * on a note the assistant marked ✅ or 🟡. The two never overwrite each other: the app only ever changes the owner's mark (and
  * the note's words), and a coding session that finds an owner's mark that differs from its own reassesses its own mark and
  * leaves the owner's alone. Example: `3. ✅ [owner: not done] The menu still jumps. (on button.btn)`
+ *
+ * Follow-ups sit under a note, indented, one per `↳` line (more lines of the same follow-up are indented further):
+ *
+ *     3. ✅ [owner: not done] The menu still jumps. (on button.btn)
+ *        ↳ owner 2026-12-14: It only jumps when the list is scrolled.
+ *        ↳ claude 2026-12-15: Fixed the scroll offset.
+ *
+ * The note itself (its first words) is never changed by the app; the owner adds follow-ups instead.
  */
 
 export type Mark = '✅' | '🟡' | '⬜' | '';
@@ -24,6 +32,16 @@ export const ownerCanMark = (assistant: Mark) => assistant === '✅' || assistan
 export const needsReassessing = (n: Pick<Note, 'mark' | 'owner'>) =>
   !!n.owner && !((n.mark === '✅' && n.owner === 'done') || (n.mark === '🟡' && n.owner === 'partly'));
 
+export type Who = 'owner' | 'claude';
+export interface Followup {
+  who: Who;
+  /** YYYY-MM-DD, or '' when the file did not say. */
+  date: string;
+  text: string;
+  /** The lines as they were in the file, so an untouched follow-up is written back unchanged. */
+  raw?: string[];
+}
+
 export interface Note {
   /** `<page>#<number>`, stable while nobody renumbers the file. */
   key: string;
@@ -37,6 +55,8 @@ export interface Note {
   text: string;
   /** The element it was left on, e.g. `button.btn.btn-ghost`. */
   on: string;
+  /** Later words on this note, oldest first. */
+  followups: Followup[];
 }
 
 export interface PageInfo { page: string; context: string; image: string | null }
@@ -48,6 +68,7 @@ export interface NotesDoc { lines: Line[]; notes: Note[]; pages: PageInfo[] }
 const NOTE = /^(\d+)\.\s(.*)$/;
 const MARK = /^(✅|🟡|⬜)️?\s*/u;
 const OWNER = /^\[owner:\s*(done|partly|not done)\]\s*/i;
+const FOLLOW = /^\s+↳\s*(owner|claude)\b\s*(\d{4}-\d{2}-\d{2})?\s*:\s*(.*)$/i;
 
 function splitOn(body: string): { text: string; on: string } {
   const t = body.replace(/\s+$/, '');
@@ -74,7 +95,15 @@ export function parseNotes(md: string): NotesDoc {
     if (!m) { lines.push({ kind: 'raw', text: l }); continue; }
     // a note runs on over the following lines until a blank line, the next note or a heading
     let body = m[2];
-    while (i + 1 < src.length && src[i + 1].trim() !== '' && !NOTE.test(src[i + 1]) && !/^#/.test(src[i + 1])) body += `\n${src[++i]}`;
+    const followups: Followup[] = [];
+    while (i + 1 < src.length && src[i + 1].trim() !== '' && !NOTE.test(src[i + 1]) && !/^#/.test(src[i + 1])) {
+      const next = src[++i];
+      const f = FOLLOW.exec(next);
+      if (f) { followups.push({ who: f[1].toLowerCase() as Who, date: f[2] ?? '', text: f[3], raw: [next] }); continue; }
+      const last = followups[followups.length - 1];
+      if (last && /^\s{4,}/.test(next)) { last.text += `\n${next.trim()}`; last.raw!.push(next); continue; }
+      body += `\n${next}`;
+    }
     const mk = MARK.exec(body);
     const mark = (mk ? mk[1] : '') as Mark;
     if (mk) body = body.slice(mk[0].length);
@@ -84,21 +113,31 @@ export function parseNotes(md: string): NotesDoc {
     const { text, on } = splitOn(body);
     let key = `${page}#${m[1]}`;
     for (let k = 2; notes.some((x) => x.key === key); k++) key = `${page}#${m[1]}~${k}`;
-    const note: Note = { key, page, n: Number(m[1]), mark, owner, text, on };
+    const note: Note = { key, page, n: Number(m[1]), mark, owner, text, on, followups };
     notes.push(note); lines.push({ kind: 'note', note });
   }
   return { lines, notes, pages };
 }
 
-export const noteLine = (n: Note) => `${n.n}. ${n.mark ? `${n.mark} ` : ''}${n.owner ? `[owner: ${n.owner}] ` : ''}${n.text.trim()}${n.on ? ` (on ${n.on})` : ''}`;
+/** A follow-up as lines of the file. */
+export const followupLines = (f: Followup): string[] => {
+  if (f.raw) return f.raw;
+  const [first, ...rest] = f.text.trim().replace(/\r\n/g, '\n').split('\n').map((l) => l.trim()).filter((l, i) => l || i === 0);
+  return [`   ↳ ${f.who}${f.date ? ` ${f.date}` : ''}: ${first ?? ''}`, ...rest.map((l) => `     ${l}`)];
+};
+
+export const noteLine = (n: Note) => [
+  `${n.n}. ${n.mark ? `${n.mark} ` : ''}${n.owner ? `[owner: ${n.owner}] ` : ''}${n.text.trim()}${n.on ? ` (on ${n.on})` : ''}`,
+  ...(n.followups ?? []).flatMap(followupLines),
+].join('\n');
 
 /** The file again, with the notes' current marks and words. Untouched files come back byte for byte (apart from CRLF). */
 export function writeNotes(doc: NotesDoc): string {
   return doc.lines.map((l) => (l.kind === 'raw' ? l.text : noteLine(l.note))).join('\n');
 }
 
-/** What the app may change on a note: the owner's mark and the words. Never the assistant's mark. */
-export interface NoteEdit { owner?: OwnerMark; text?: string }
+/** What the app may change on a note: the owner's mark, and new follow-ups from the owner. Never the assistant's mark or the note's words. */
+export interface NoteEdit { owner?: OwnerMark; add?: { text: string; date: string }[] }
 
 /**
  * Applies edits by note key on the file as it is on GitHub now. Notes that no longer exist are reported in `missing`; an owner's
@@ -114,7 +153,8 @@ export function applyEdits(doc: NotesDoc, edits: Record<string, NoteEdit>): { do
     const n = byKey.get(k); if (!n) { missing.push(k); continue; }
     let owner = n.owner;
     if (e.owner !== undefined) { if (e.owner === '' || ownerCanMark(n.mark)) owner = e.owner; else refused.push(k); }
-    changed.set(k, { ...n, owner, ...(e.text !== undefined ? { text: e.text } : {}) });
+    const add = (e.add ?? []).filter((a) => a && typeof a.text === 'string' && a.text.trim()).map((a): Followup => ({ who: 'owner', date: /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : '', text: a.text.trim() }));
+    changed.set(k, { ...n, owner, followups: [...n.followups, ...add] });
   }
   const lines: Line[] = doc.lines.map((l) => (l.kind === 'note' && changed.has(l.note.key) ? { kind: 'note', note: changed.get(l.note.key)! } : l));
   return { doc: { lines, notes: lines.flatMap((l) => (l.kind === 'note' ? [l.note] : [])), pages: doc.pages }, missing, refused };

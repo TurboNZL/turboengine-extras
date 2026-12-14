@@ -42,7 +42,7 @@ describe('feedback notes', () => {
     const { doc, missing, refused } = applyEdits(parseNotes(SAMPLE), {
       '/settings?tab=app#2': { owner: 'partly' },
       '/settings?tab=app#3': { owner: '' },
-      '/#1': { owner: 'done', text: 'first, edited' },
+      '/#1': { owner: 'done', add: [{ text: 'still there\nsecond line', date: '2026-12-14' }] },
       '/gone#9': { owner: 'done' },
       // an old edit shape that tried to change Claude's mark is ignored
       '/#4': { mark: '✅' } as never,
@@ -50,11 +50,26 @@ describe('feedback notes', () => {
     const out = writeNotes(doc);
     expect(out).toContain('2. ✅ [owner: partly] Oh and second note (on input.min-w-[3.5rem].flex-1)');
     expect(out).toContain('3. 🟡 This menu is so dumb.');
-    expect(out).toContain('1. ⬜ first, edited'); // words change, the owner mark on a ⬜ note is refused
+    expect(out).toContain('1. ⬜ first\n   ↳ owner 2026-12-14: still there\n     second line'); // a follow-up goes in, the owner mark on a ⬜ note is refused
     expect(out).toContain('4. no element here');
     expect(missing).toEqual(['/gone#9']);
     expect(refused).toEqual(['/#1']);
     expect(parseNotes(out).notes.map((n) => `${n.mark}|${n.owner}`)).toEqual(['|', '✅|partly', '🟡|', '|', '⬜|']);
+  });
+  it('reads follow-ups back and keeps untouched ones byte for byte', () => {
+    const md = `## /a\n\n1. ✅ [owner: partly] It jumps.\nStill on two lines. (on div.x)\n   ↳ owner 2026-12-14: only when scrolled\n   ↳  claude:   fixed the offset\n       and the timer\n2. next`;
+    const d = parseNotes(md);
+    expect(d.notes[0]).toMatchObject({ mark: '✅', owner: 'partly', text: 'It jumps.\nStill on two lines.', on: 'div.x' });
+    expect(d.notes[0].followups.map((f) => [f.who, f.date, f.text])).toEqual([['owner', '2026-12-14', 'only when scrolled'], ['claude', '', 'fixed the offset\nand the timer']]);
+    expect(writeNotes(d)).toBe(md);
+    const { doc } = applyEdits(d, { '/a#1': { add: [{ text: 'thanks', date: '2026-12-15' }] } });
+    const out = writeNotes(doc);
+    expect(out).toContain('       and the timer\n   ↳ owner 2026-12-15: thanks\n2. next');
+    expect(parseNotes(out).notes[0].followups).toHaveLength(3);
+  });
+  it('never changes the note itself', () => {
+    const { doc } = applyEdits(parseNotes(SAMPLE), { '/#4': { text: 'changed' } as never });
+    expect(writeNotes(doc)).toBe(SAMPLE);
   });
   it('knows when Claude has to look again and what is finished', () => {
     expect(needsReassessing({ mark: '✅', owner: 'done' })).toBe(false);

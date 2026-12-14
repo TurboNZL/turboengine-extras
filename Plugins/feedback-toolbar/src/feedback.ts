@@ -10,7 +10,16 @@
  */
 import { emptySession, parseRepo, toBase64, uploadPlan, type Mark, type Session } from './feedbackPure.ts';
 
-export interface FeedbackSettings { enabled: boolean; repo: string; token: string }
+export interface FeedbackSettings {
+  /** The toolbar is shown. */
+  enabled: boolean;
+  /** The drawing tools (Draw, Note, Select, Undo, Send, Discard) are on it; false leaves only the extra buttons. Default true. */
+  draw?: boolean;
+  repo: string;
+  token: string;
+}
+/** A button an app or plugin adds to the toolbar (after the drawing tools). */
+export interface ToolbarButton { label: string; title?: string; on: boolean; onClick: () => void }
 export interface FeedbackOptions {
   app: string;
   settings: () => FeedbackSettings;
@@ -20,6 +29,8 @@ export interface FeedbackOptions {
   /** Extra facts about how the app looks right now (look, colours, size); stored with the notes of each page. */
   context?: () => Record<string, string>;
   storageKey?: string;
+  /** Extra buttons, read every time the toolbar is drawn (call `redrawBar()` when they change). */
+  extra?: () => ToolbarButton[];
 }
 
 const css = `
@@ -223,7 +234,9 @@ export function createFeedback(o: FeedbackOptions) {
     if (!bar) return;
     bar.textContent = '';
     const grip = el('span', 'fb-grip', '⠿'); grip.title = 'Drag to move the toolbar'; bar.append(grip);
-    const b = (label: string, on: boolean, fn: () => void) => { const x = el('button', '', label); x.dataset.on = String(on); x.onclick = fn; bar!.append(x); };
+    const b = (label: string, on: boolean, fn: () => void, title?: string) => { const x = el('button', '', label); x.dataset.on = String(on); x.onclick = fn; if (title) x.title = title; bar!.append(x); };
+    const extras = o.extra?.() ?? [];
+    if (o.settings().draw === false) { for (const x of extras) b(x.label, x.on, x.onClick, x.title); return; }
     b('Draw', mode === 'pen', () => (mode === 'pen' ? stopOverlay() : startOverlay('pen')));
     b('Note', mode === 'pin', () => (mode === 'pin' ? stopOverlay() : startOverlay('pin')));
     b('Select', mode === 'element', () => (mode === 'element' ? stopOverlay() : startElement()));
@@ -231,6 +244,7 @@ export function createFeedback(o: FeedbackOptions) {
     bar.append(el('span', 'fb-count', `${count()} mark${count() === 1 ? '' : 's'}`));
     b('Send', false, () => void send());
     b('Discard', false, () => { if (!count() || confirm('Throw away this feedback draft?')) { stopOverlay(); session = emptySession(o.app); save(); redraw(); } });
+    for (const x of extras) b(x.label, x.on, x.onClick, x.title);
   }
 
   // pressing the toolbar must not count as a press outside the page's own menus and popovers (they listen on the window and would close before you can pick them): by then the toolbar's own handlers have run, so the press stops at the document
@@ -250,10 +264,11 @@ export function createFeedback(o: FeedbackOptions) {
       };
       view = el('canvas', 'fb-view'); document.body.append(view); sizeView(); drawPins();
     }
+    if (on && o.settings().draw === false && mode) stopOverlay();
     if (!on && bar) { stopOverlay(); bar.remove(); bar = null; view?.remove(); view = null; pins.forEach((e) => e.remove()); pins.clear(); document.getElementById('fb-style')?.remove(); }
     renderBar();
   }
   const onNav = () => { if (bar) { drawPins(); paintView(); } };
   if (typeof window !== 'undefined') { window.addEventListener('popstate', onNav); window.addEventListener('resize', () => { sizeView(); if (bar && bar.style.left) place(bar.offsetLeft, bar.offsetTop); }); window.addEventListener('hashchange', onNav); }
-  return { refresh, send, session: () => session, pageChanged: onNav };
+  return { refresh, send, session: () => session, pageChanged: onNav, redrawBar: renderBar };
 }

@@ -35,7 +35,7 @@ export async function getBlob(owner: string, repo: string, path: string, token?:
   return r.blob();
 }
 
-export interface DirEntry { name: string; path: string; type: 'file' | 'dir' | string }
+export interface DirEntry { name: string; path: string; type: 'file' | 'dir' | string; sha?: string; size?: number }
 
 export async function listDir(owner: string, repo: string, path: string, token?: string): Promise<DirEntry[]> {
   const r = await fetch(base(owner, repo, path), { headers: headers(token, 'application/vnd.github+json'), cache: 'no-store' });
@@ -53,6 +53,15 @@ export async function putText(owner: string, repo: string, path: string, text: s
   if (!r.ok) throw new GitHubError(r.status, explain(r.status, `Saving ${path}`, owner, repo));
   const j = await r.json() as { content?: { sha?: string } };
   return j.content?.sha ?? '';
+}
+
+/** Deletes a file (GitHub has no folders: a folder goes when its last file does). */
+export async function deleteFile(owner: string, repo: string, path: string, sha: string, message: string, token: string): Promise<void> {
+  const r = await fetch(base(owner, repo, path), {
+    method: 'DELETE', headers: { ...headers(token, 'application/vnd.github+json'), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message, sha }),
+  });
+  if (!r.ok) throw new GitHubError(r.status, explain(r.status, `Saving ${path}`, owner, repo));
 }
 
 export function toBase64(text: string): string {

@@ -17,11 +17,15 @@ import {
   type Note, type NoteEdit, type NotesDoc,
 } from './notesDoc.ts';
 import { FILTERS, MARK_WORDS, markKind, orderSessions, passes, type Filter, type Order } from './boardPure.ts';
+import type { PageInfo } from './notesDoc.ts';
 
 interface SessionRef { path: string; name: string; done: boolean }
 interface Loaded { doc: NotesDoc; sha: string }
 type Edits = Record<string, Record<string, NoteEdit>>;
-type ViewNote = Note & { edited: boolean };
+type ViewNote = Note & { edited: boolean; pending: { text: string; date: string }[] };
+interface Item { s: SessionRef; note: ViewNote; orig: Note; page: PageInfo }
+const today = () => { const d = new Date(); const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+const STEP = 40;
 
 export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   const { Select } = host().ui;
@@ -37,11 +41,13 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   const [busy, setBusy] = React.useState<'load' | 'send' | null>(null);
   const [msg, setMsg] = React.useState<string | null>(null);
   const [mini, setMini] = React.useState<MiniTarget | null>(null);
+  const [shown, setShown] = React.useState(STEP);
 
   const setEdits = (fn: (e: Edits) => Edits) => setEditsState((prev) => { const next = fn(prev); ctx.storage.set('edits', next); return next; });
   React.useEffect(() => ctx.storage.set('session', which), [which, ctx]);
   React.useEffect(() => ctx.storage.set('filter', filter), [filter, ctx]);
   React.useEffect(() => ctx.storage.set('order', order), [order, ctx]);
+  React.useEffect(() => setShown(STEP), [which, filter, order]);
 
   const load = React.useCallback(async () => {
     if (!repo || !token) return;
@@ -53,18 +59,18 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       if (top.some((e) => e.name === 'done' && e.type === 'dir')) done = sessionFolders(await listDir(repo.owner, repo.repo, `${app.slug}/done`, token)).map((name) => ({ path: `${app.slug}/done/${name}`, name, done: true }));
       const all = [...open, ...done];
       const got: Record<string, Loaded> = {};
-      await Promise.all(all.map(async (s) => {
-        try { const f = await getText(repo.owner, repo.repo, `${s.path}/notes.md`, token); got[s.path] = { doc: parseNotes(f.text), sha: f.sha }; }
+      await Promise.all(all.map(async (sess) => {
+        try { const f = await getText(repo.owner, repo.repo, `${sess.path}/notes.md`, token); got[sess.path] = { doc: parseNotes(f.text), sha: f.sha }; }
         catch (e) { if (!(e instanceof GitHubError && e.status === 404)) throw e; }
       }));
-      setSessions(all.filter((s) => got[s.path])); setLoaded(got);
+      setSessions(all.filter((sess) => got[sess.path])); setLoaded(got);
     } catch (e) { setMsg((e as Error).message); }
     finally { setBusy(null); }
   }, [repo?.owner, repo?.repo, token, app.slug]); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => { void load(); }, [load]);
 
-  const changeCount = Object.values(edits).reduce((n, e) => n + Object.keys(e).length, 0);
+  const changeCount = Object.values(edits).reduce((n, e) => n + Object.values(e).reduce((m, x) => m + (x.owner !== undefined ? 1 : 0) + (x.add?.length ?? 0), 0), 0);
 
   async function send() {
     if (!repo || !token) return;
@@ -74,7 +80,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       if (!Object.keys(e).length) continue;
       const name = path.split('/').pop()!;
       try {
-        // always start from what is on GitHub now, so the assistant's marks set meanwhile are kept
+        // always start from what is on GitHub now, so Claude's marks and follow-ups written meanwhile are kept
         for (let attempt = 0; ; attempt++) {
           const cur = await getText(repo.owner, repo.repo, `${path}/notes.md`, token);
           const { doc, missing, refused } = applyEdits(parseNotes(cur.text), e);
@@ -82,7 +88,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
           if (missing.length) problems.push(`${name}: ${missing.length} note${missing.length === 1 ? '' : 's'} no longer in the file (${missing.join(', ')}), not sent`);
           if (refused.length) problems.push(`${name}: Claude took back its "done" on ${refused.join(', ')}, so your mark there was not sent`);
           try {
-            const sha = text === cur.text.replace(/\r\n/g, '\n') ? cur.sha : await putText(repo.owner, repo.repo, `${path}/notes.md`, text, cur.sha, `feedback: ${app.name} owner marks for ${name}`, token);
+            const sha = text === cur.text.replace(/\r\n/g, '\n') ? cur.sha : await putText(repo.owner, repo.repo, `${path}/notes.md`, text, cur.sha, `feedback: ${app.name} owner marks and follow-ups for ${name}`, token);
             setLoaded((l) => ({ ...l, [path]: { doc, sha } }));
             setEdits((all) => { const n = { ...all }; delete n[path]; return n; });
             sent.push(name); break;
@@ -91,34 +97,37 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       } catch (err) { problems.push(`${name}: ${(err as Error).message}`); }
     }
     setBusy(null);
-    const text = [sent.length ? `Sent your marks for ${sent.join(', ')}.` : '', ...problems].filter(Boolean).join(' ');
+    const text = [sent.length ? `Sent your marks and follow-ups for ${sent.join(', ')}.` : '', ...problems].filter(Boolean).join(' ');
     setMsg(text || 'Nothing to send.');
-    if (sent.length && !problems.length) ctx.toast('Your marks are in the feedback repo.');
+    if (sent.length && !problems.length) ctx.toast('Sent to the feedback repo.');
   }
 
-  const view = React.useMemo(() => {
+  const items = React.useMemo((): Item[] => {
     if (!sessions) return [];
-    const list = orderSessions(which === '*' ? sessions : sessions.filter((s) => s.path === which), order);
-    return list.map((s) => {
-      const doc = loaded[s.path].doc; const e = edits[s.path] ?? {};
-      const notes: ViewNote[] = doc.notes.map((n) => ({ ...n, ...e[n.key], edited: !!e[n.key] }));
+    const list = orderSessions(which === '*' ? sessions : sessions.filter((x) => x.path === which), order);
+    return list.flatMap((sess) => {
+      const doc = loaded[sess.path].doc; const e = edits[sess.path] ?? {};
+      return doc.notes.map((orig): Item => {
+        const ed = e[orig.key];
+        const note: ViewNote = { ...orig, ...(ed?.owner !== undefined ? { owner: ed.owner } : {}), edited: !!ed, pending: ed?.add ?? [] };
+        return { s: sess, note, orig, page: doc.pages.find((p) => p.page === orig.page) ?? { page: orig.page, context: '', image: null } };
       // a note you just changed stays in view even when it no longer matches the filter, until it is sent
-      return { s, doc, notes: notes.filter((n) => passes(filter, n) || n.edited), all: notes };
-    }).filter((v) => v.notes.length > 0 || which !== '*');
+      }).filter((it) => passes(filter, it.note) || it.note.edited);
+    });
   }, [sessions, loaded, edits, which, filter, order]);
 
   if (!repo || !token) return <p className="tfb-small tfb-muted">Fill in the repository and a GitHub token above (Contents: read and write on that repository) to see the notes and send your marks.</p>;
 
-  const options = [{ value: '*', label: 'Every session' }, ...orderSessions(sessions ?? [], order).map((s) => {
-    const t = tally(loaded[s.path].doc.notes);
-    return { value: s.path, label: `${s.name}${s.done ? ' (done folder)' : ''} · ${t.total - t.done} of ${t.total} not done${t.reassess ? ` · ${t.reassess} to look at again` : ''}` };
+  const options = [{ value: '*', label: 'Every session' }, ...orderSessions(sessions ?? [], order).map((sess) => {
+    const t = tally(loaded[sess.path].doc.notes);
+    return { value: sess.path, label: `${sess.name}${sess.done ? ' (done folder)' : ''} · ${t.total - t.done} of ${t.total} not done${t.reassess ? ` · ${t.reassess} to look at again` : ''}` };
   })];
 
   const edit = (path: string, original: Note, patch: NoteEdit) => setEdits((all) => {
-    const cur = { ...(all[path]?.[original.key] ?? {}), ...patch };
+    const cur: NoteEdit = { ...(all[path]?.[original.key] ?? {}), ...patch };
     // an edit that puts a note back as it is on GitHub is no edit
     if (cur.owner === original.owner) delete cur.owner;
-    if (cur.text === original.text) delete cur.text;
+    if (!cur.add?.length) delete cur.add;
     const forPath = { ...(all[path] ?? {}) };
     if (Object.keys(cur).length) forPath[original.key] = cur; else delete forPath[original.key];
     const n = { ...all, [path]: forPath }; if (!Object.keys(forPath).length) delete n[path];
@@ -137,74 +146,78 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       </div>
       {msg && <p className="tfb-small tfb-muted" role="status" aria-live="polite">{msg}</p>}
       {busy === 'load' && !sessions && <p className="tfb-small tfb-muted">Reading the notes…</p>}
-      {sessions && !view.length && <p className="tfb-small tfb-muted">No notes match.</p>}
-      {view.map(({ s, doc, notes, all }) => (
-        <div key={s.path} className="tfb-stack">
-          {which === '*' && <h3 className="tfb-h3">{s.name}{s.done && <span className="tfb-muted" style={{ fontWeight: 400 }}> · done folder</span>} <span className="tfb-muted" style={{ fontWeight: 400 }}>· {all.filter((n) => !finished(n)).length} of {all.length} not finished</span></h3>}
-          {doc.pages.filter((p) => notes.some((n) => n.page === p.page)).map((p) => (
-            <PageNotes key={p.page} page={p.page} context={p.context} image={p.image}
-              open={(mode) => setMini({ page: p.page, context: p.context, image: p.image, sessionPath: s.path, mode })}
-              notes={notes.filter((n) => n.page === p.page)} originals={doc.notes} onEdit={(orig, patch) => edit(s.path, orig, patch)} />))}
-        </div>))}
+      {sessions && !items.length && <p className="tfb-small tfb-muted">No notes match.</p>}
+      <ol className="tfb-cards">
+        {items.slice(0, shown).map((it) => (
+          <NoteCard key={`${it.s.path}|${it.note.key}`} item={it} showSession={which === '*'}
+            open={(mode) => setMini({ page: it.page.page, context: it.page.context, image: it.page.image, sessionPath: it.s.path, mode, note: it.note })}
+            onEdit={(patch) => edit(it.s.path, it.orig, patch)} />))}
+      </ol>
+      {items.length > shown && <button className="btn" onClick={() => setShown((n) => n + STEP)}>Show more ({items.length - shown} left)</button>}
       {mini && <MiniView target={mini} repo={repo} token={token} ctx={ctx} onClose={() => setMini(null)} />}
     </div>
   );
 }
 
-/** Edits saved by the built-in version could change the assistant's mark; those are dropped (only words and your own mark remain). */
+/** Edits saved by older versions could change Claude's mark or a note's words; only your own mark and follow-ups are kept. */
 function cleanOldEdits(e: Edits): Edits {
   const out: Edits = {};
   for (const [path, notes] of Object.entries(e ?? {})) {
     const keep: Record<string, NoteEdit> = {};
     for (const [k, v] of Object.entries(notes ?? {})) {
       const n: NoteEdit = {};
-      if (typeof v?.text === 'string') n.text = v.text;
-      if (v && 'owner' in v && typeof v.owner === 'string') n.owner = v.owner;
-      if (Object.keys(n).length) keep[k] = n;
+      if (v && typeof v.owner === 'string') n.owner = v.owner;
+      if (v && Array.isArray(v.add)) n.add = v.add.filter((a) => a && typeof a.text === 'string');
+      if (n.owner !== undefined || n.add?.length) keep[k] = n;
     }
     if (Object.keys(keep).length) out[path] = keep;
   }
   return out;
 }
 
-function PageNotes({ page, context, image, notes, originals, onEdit, open }: {
-  page: string; context: string; image: string | null; open: (mode: MiniTarget['mode']) => void;
-  notes: ViewNote[]; originals: Note[]; onEdit: (original: Note, patch: NoteEdit) => void;
-}) {
+function NoteCard({ item, showSession, open, onEdit }: { item: Item; showSession: boolean; open: (mode: MiniTarget['mode']) => void; onEdit: (patch: NoteEdit) => void }) {
+  const { s, note: n, orig, page } = item;
+  const [writing, setWriting] = React.useState(false);
+  const [draft, setDraft] = React.useState('');
   // feedback pages are app paths; anything else (a full address) is not opened from here
-  const canOpen = page.startsWith('/') && !page.startsWith('//');
+  const canOpen = page.page.startsWith('/') && !page.page.startsWith('//');
+  const can = ownerCanMark(n.mark);
+  const again = needsReassessing(n);
+  const add = () => { if (!draft.trim()) return; onEdit({ add: [...n.pending, { text: draft.trim(), date: today() }] }); setDraft(''); setWriting(false); };
   return (
-    <section className="tfb-page">
+    <li className="tfb-page tfb-stack" data-edited={n.edited || undefined}>
       <div className="tfb-row">
-        <h4 title={page}>{page}</h4>
-        {canOpen && <button className="btn btn-ghost tfb-tight" onClick={() => open('live')} title="Look at this page in a small window, drawn with the look the notes were made with"><Icon name="open" size={14} />Open page</button>}
-        {image && <button className="btn btn-ghost tfb-tight" onClick={() => open('shot')} title="The picture taken when the notes were made, with your marks drawn in"><Icon name="image" size={14} />Screenshot</button>}
+        <span className="tfb-num">{n.n}.</span>
+        <span className="tfb-where" title={page.page}>{showSession && <span className="tfb-muted">{s.name}{s.done ? ' (done)' : ''} · </span>}<span className="tfb-mono">{page.page}</span></span>
+        {canOpen && <button className="btn btn-ghost tfb-tight" onClick={() => open('live')} title="Look at this page in a small window, drawn with the look the note was made with"><Icon name="open" size={14} />Open page</button>}
+        {page.image && <button className="btn btn-ghost tfb-tight" onClick={() => open('shot')} title="The picture taken when the note was made, with your marks drawn in"><Icon name="image" size={14} />Screenshot</button>}
       </div>
-      {context && <p className="tfb-small tfb-muted" style={{ marginTop: '.25rem' }}>{context}</p>}
-      <ol className="tfb-notes">
-        {notes.map((n) => {
-          const orig = originals.find((o) => o.key === n.key)!;
-          const can = ownerCanMark(n.mark);
-          const again = needsReassessing(n);
-          return (
-            <li key={n.key} className="tfb-stack" data-edited={n.edited || undefined}>
-              <div className="tfb-row">
-                <span className="tfb-num">{n.n}.</span>
-                <span className="tfb-badge" data-k={markKind(n.mark)} title="Claude's mark. Only Claude changes it.">{n.mark ? `${n.mark} ` : ''}Claude: {MARK_WORDS[n.mark]}</span>
-                {can ? <div role="radiogroup" aria-label={`Your mark for note ${n.n}`} className="tfb-row" style={{ gap: '.25rem' }}>
-                  <span className="tfb-small tfb-muted">You:</span>
-                  {OWNER_MARKS.map((m) => (
-                    <button key={m.mark} role="radio" aria-checked={n.owner === m.mark} data-selected={n.owner === m.mark || undefined}
-                      className={`btn tfb-chip ${n.owner === m.mark ? 'btn-accent' : ''}`} onClick={() => onEdit(orig, { owner: n.owner === m.mark ? '' : m.mark })}>{m.label}</button>))}
-                </div> : <span className="tfb-small tfb-muted">{n.mark === '⬜' ? 'Nothing to judge yet: Claude says it is not done.' : 'Nothing to judge yet: Claude has not worked on it.'}</span>}
-                {again && <span className="tfb-badge" data-k="re">Claude looks at it again</span>}
-                {n.edited && <span className="tfb-small tfb-muted">changed, not sent</span>}
-              </div>
-              <textarea className="input tfb-textarea" rows={2} value={n.text} aria-label={`Note ${n.n}`} onChange={(e) => onEdit(orig, { text: e.target.value })} />
-              {n.on && <p className="tfb-small tfb-muted tfb-mono">on {n.on}</p>}
-            </li>);
-        })}
-      </ol>
-    </section>
+      <p className="tfb-note-text">{n.text}</p>
+      {n.on && <p className="tfb-small tfb-muted tfb-mono">on {n.on}</p>}
+      {(n.followups.length > 0 || n.pending.length > 0) && <ul className="tfb-follow">
+        {n.followups.map((f, i) => <li key={i}><span className="tfb-small tfb-muted">{f.who === 'owner' ? 'You' : 'Claude'}{f.date ? `, ${f.date}` : ''}:</span> <span className="tfb-pre">{f.text}</span></li>)}
+        {n.pending.map((f, i) => <li key={`p${i}`} data-pending=""><span className="tfb-small tfb-muted">You, {f.date} (not sent):</span> <span className="tfb-pre">{f.text}</span>
+          <button className="btn btn-ghost tfb-tight" aria-label="Remove this follow-up" onClick={() => onEdit({ add: n.pending.filter((_, j) => j !== i) })}><Icon name="x" size={12} /></button></li>)}
+      </ul>}
+      <div className="tfb-row">
+        <span className="tfb-badge" data-k={markKind(n.mark)} title="Claude's mark. Only Claude changes it.">{n.mark ? `${n.mark} ` : ''}Claude: {MARK_WORDS[n.mark]}</span>
+        {can ? <div role="radiogroup" aria-label={`Your mark for note ${n.n}`} className="tfb-row" style={{ gap: '.25rem' }}>
+          <span className="tfb-small tfb-muted">You:</span>
+          {OWNER_MARKS.map((m) => (
+            <button key={m.mark} role="radio" aria-checked={n.owner === m.mark} data-selected={n.owner === m.mark || undefined}
+              className={`btn tfb-chip ${n.owner === m.mark ? 'btn-accent' : ''}`} onClick={() => onEdit({ owner: n.owner === m.mark ? '' : m.mark })}>{m.label}</button>))}
+        </div> : <span className="tfb-small tfb-muted">{n.mark === '⬜' ? 'Nothing to judge yet: Claude says it is not done.' : 'Nothing to judge yet: Claude has not worked on it.'}</span>}
+        {again && <span className="tfb-badge" data-k="re">Claude looks at it again</span>}
+        {n.edited && <span className="tfb-small tfb-muted">changed, not sent</span>}
+        {!writing && <button className="btn btn-ghost tfb-tight" onClick={() => setWriting(true)}>Add a follow-up</button>}
+      </div>
+      {writing && <div className="tfb-stack">
+        <textarea className="input tfb-textarea" rows={2} value={draft} autoFocus aria-label={`Follow-up on note ${n.n}`} placeholder="More about this note: what still happens, what you tried, what you want instead"
+          onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) add(); }} />
+        <div className="tfb-row"><button className="btn tfb-tight" onClick={add} disabled={!draft.trim()}>Add (sent with Send marks)</button><button className="btn btn-ghost tfb-tight" onClick={() => { setWriting(false); setDraft(''); }}>Cancel</button></div>
+      </div>}
+      {page.context && <p className="tfb-small tfb-muted">{page.context}</p>}
+      <span hidden>{orig.key}</span>
+    </li>
   );
 }

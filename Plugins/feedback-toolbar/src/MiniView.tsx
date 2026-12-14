@@ -9,11 +9,61 @@ import * as React from 'react';
 import { host } from './host.ts';
 import { getBlob } from './github.ts';
 import { Icon } from './icons.tsx';
-import { parseContext, parseWindow } from './notesDoc.ts';
+import { getText } from './github.ts';
+import { MARK_WORDS } from './boardPure.ts';
+import { parseContext, parseWindow, type Note } from './notesDoc.ts';
 import type { PluginContext } from './hostTypes.ts';
 
 export type MiniMode = 'live' | 'shot' | 'compare';
-export interface MiniTarget { page: string; context: string; image: string | null; sessionPath: string; mode: MiniMode }
+export interface MiniTarget { page: string; context: string; image: string | null; sessionPath: string; mode: MiniMode; note?: Note }
+
+/** Where the note was left, from the session's annotations.json (the n-th mark of that page), in page pixels. */
+type Spot = { x: number; y: number } | { rect: [number, number, number, number] } | null;
+function spotOf(json: string, page: string, n: number): Spot {
+  try {
+    const j = JSON.parse(json) as { marks?: { page: string; kind: string; x?: number; y?: number; rect?: [number, number, number, number] }[] };
+    const m = (j.marks ?? []).filter((x) => x.page === page)[n - 1];
+    if (!m) return null;
+    if (m.rect && m.rect.length === 4) return { rect: m.rect };
+    if (typeof m.x === 'number' && typeof m.y === 'number') return { x: m.x, y: m.y };
+  } catch { /* no spot */ }
+  return null;
+}
+
+/**
+ * The window frame the app draws itself (theme-drawn title bar, `.bt-wf`, turboengine window-frame module) exists only in the
+ * top window, so the page inside the mini view has none and sits higher than in the screenshot. A copy is put in the same place
+ * inside the preview (picture only: its buttons do nothing and it never drags the real window).
+ */
+function addFrame(frame: HTMLIFrameElement): () => void {
+  const mine = document.querySelector<HTMLElement>('.bt-wf');
+  const parent = mine?.parentElement;
+  if (!mine || !parent) return () => undefined;
+  const sel = [...parent.classList].map((c) => `.${CSS.escape(c)}`).join('') || parent.tagName.toLowerCase();
+  let obs: MutationObserver | null = null;
+  const place = () => {
+    const doc = frame.contentDocument; if (!doc) return false;
+    if (doc.querySelector('.bt-wf')) return true;
+    const host = doc.querySelector(sel); if (!host) return false;
+    const copy = mine.cloneNode(true) as HTMLElement;
+    copy.dataset.feedbackCopy = '';
+    for (const el of [copy, ...copy.querySelectorAll<HTMLElement>('*')]) { el.style.setProperty('-webkit-app-region', 'no-drag'); el.removeAttribute('id'); }
+    copy.style.pointerEvents = 'none';
+    host.insertBefore(copy, host.firstChild);
+    return true;
+  };
+  const onLoad = () => {
+    obs?.disconnect();
+    const doc = frame.contentDocument; if (!doc) return;
+    if (place()) return;
+    obs = new MutationObserver(() => { if (place()) obs?.disconnect(); });
+    obs.observe(doc.documentElement, { childList: true, subtree: true });
+    setTimeout(() => obs?.disconnect(), 15000);
+  };
+  frame.addEventListener('load', onLoad);
+  if (frame.contentDocument?.readyState === 'complete') onLoad();
+  return () => { frame.removeEventListener('load', onLoad); obs?.disconnect(); };
+}
 
 export function MiniView({ target, repo, token, ctx, onClose }: { target: MiniTarget; repo: { owner: string; repo: string }; token: string; ctx: PluginContext; onClose: () => void }) {
   const [mode, setMode] = React.useState<MiniMode>(target.mode);
@@ -23,6 +73,9 @@ export function MiniView({ target, repo, token, ctx, onClose }: { target: MiniTa
   const [shotErr, setShotErr] = React.useState<string | null>(null);
   const [liveOnce, setLiveOnce] = React.useState(target.mode !== 'shot');
   const stageRef = React.useRef<HTMLDivElement>(null);
+  const frameRef = React.useRef<HTMLIFrameElement>(null);
+  const hasFrame = !!document.querySelector('.bt-wf');
+  const [spot, setSpot] = React.useState<Spot>(null);
   const [stageW, setStageW] = React.useState(0);
 
   React.useEffect(() => { setMode(target.mode); if (target.mode !== 'shot') setLiveOnce(true); }, [target]);
@@ -44,6 +97,17 @@ export function MiniView({ target, repo, token, ctx, onClose }: { target: MiniTa
   }, [mode, target.image, target.sessionPath, repo.owner, repo.repo, token, shot]);
   React.useEffect(() => () => { if (shot) URL.revokeObjectURL(shot); }, [shot]);
   React.useEffect(() => { setShot(null); setShotErr(null); }, [target.sessionPath, target.image]);
+
+  // where the note was left
+  React.useEffect(() => {
+    setSpot(null);
+    if (!target.note) return;
+    let live = true;
+    getText(repo.owner, repo.repo, `${target.sessionPath}/annotations.json`, token).then((f) => { if (live) setSpot(spotOf(f.text, target.page, target.note!.n)); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [target.sessionPath, target.page, target.note, repo.owner, repo.repo, token]);
+
+  React.useEffect(() => { const f = frameRef.current; return f && hasFrame ? addFrame(f) : undefined; }, [liveOnce, hasFrame, preview.url]);
 
   React.useLayoutEffect(() => {
     const el = stageRef.current; if (!el) return;
@@ -82,13 +146,21 @@ export function MiniView({ target, repo, token, ctx, onClose }: { target: MiniTa
       </div>
       {mode === 'compare' && <span className="tfb-small tfb-muted">Left: now. Right: when the note was made.</span>}
     </div>
+    {target.note && <div className="tfb-mini-note">
+      <p className="tfb-small tfb-muted">Note {target.note.n} · Claude: {MARK_WORDS[target.note.mark]}{target.note.owner ? ` · You: ${target.note.owner}` : ''}{spot ? ' · the ring shows where it was left' : ''}</p>
+      <p className="tfb-note-text">{target.note.text}</p>
+      {target.note.followups.map((f, i) => <p key={i} className="tfb-small"><span className="tfb-muted">{f.who === 'owner' ? 'You' : 'Claude'}{f.date ? `, ${f.date}` : ''}:</span> <span className="tfb-pre">{f.text}</span></p>)}
+    </div>}
     {preview.notes.length > 0 && showLive && <p className="tfb-small tfb-muted">{preview.notes.join(' ')}</p>}
     {showShot && shotErr && <p className="tfb-small" style={{ color: 'hsl(var(--bad))' }}>Could not load the screenshot: {shotErr}</p>}
     <div ref={stageRef} className="tfb-stage" style={{ height: stageH || 240 }}>
       {scale > 0 && <div className="tfb-inner" style={{ width: win.w, height: win.h, transform: `scale(${scale})` }}>
-        {liveOnce && <iframe src={preview.url} title={`Live: ${target.page}`} style={{ visibility: showLive ? 'visible' : 'hidden', pointerEvents: mode === 'live' ? 'auto' : 'none' }} />}
+        {liveOnce && <iframe ref={frameRef} src={preview.url} title={`Live: ${target.page}`} style={{ visibility: showLive ? 'visible' : 'hidden', pointerEvents: mode === 'live' ? 'auto' : 'none' }} />}
         {showShot && shot && <div className="tfb-layer" style={{ clipPath: mode === 'compare' ? `inset(0 0 0 ${split}%)` : undefined, background: 'hsl(var(--bg))' }}><img src={shot} alt={`Screenshot of ${target.page} when the note was made`} /></div>}
         {showShot && !shot && !shotErr && <p className="tfb-tag" style={{ left: 8 }}>Loading the screenshot…</p>}
+        {spot && ('rect' in spot
+          ? <div className="tfb-spot tfb-spot-rect" style={{ left: spot.rect[0], top: spot.rect[1], width: spot.rect[2], height: spot.rect[3], ['--s' as string]: 1 / (scale || 1) }} />
+          : <div className="tfb-spot" style={{ left: spot.x, top: spot.y, ['--s' as string]: 1 / (scale || 1) }} />)}
       </div>}
       {mode === 'compare' && shot && <>
         <div className="tfb-split" style={{ left: `${split}%` }} />
