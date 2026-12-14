@@ -1,0 +1,153 @@
+/**
+ * Reads and writes a feedback session's `notes.md` (the file the toolbar uploads and the assistant works from) without losing
+ * anything: every line that is not a numbered note is kept as it is, and a note keeps its number, its page and its "(on …)"
+ * element. The assistant's marks: ✅ done · 🟡 partly done or not confirmed on a real device · ⬜ not done yet · none = not looked at.
+ *
+ * The owner's own mark sits right after the assistant's, as `[owner: done]`, `[owner: partly]` or `[owner: not done]`, and only
+ * on a note the assistant marked ✅ or 🟡. The two never overwrite each other: the app only ever changes the owner's mark (and
+ * the note's words), and a coding session that finds an owner's mark that differs from its own reassesses its own mark and
+ * leaves the owner's alone. Example: `3. ✅ [owner: not done] The menu still jumps. (on button.btn)`
+ */
+
+export type Mark = '✅' | '🟡' | '⬜' | '';
+export const MARKS: { mark: Mark; label: string }[] = [
+  { mark: '✅', label: 'Done' }, { mark: '🟡', label: 'Partly / unconfirmed' }, { mark: '⬜', label: 'Not done' }, { mark: '', label: 'Not looked at' },
+];
+
+export type OwnerMark = '' | 'done' | 'partly' | 'not done';
+export const OWNER_MARKS: { mark: OwnerMark; label: string }[] = [
+  { mark: 'done', label: 'Done' }, { mark: 'partly', label: 'Partly done' }, { mark: 'not done', label: 'Not actually done' },
+];
+/** The owner can only judge work the assistant says it did (fully or partly). */
+export const ownerCanMark = (assistant: Mark) => assistant === '✅' || assistant === '🟡';
+/** True when the owner's mark says something other than the assistant's: the assistant has to look again. */
+export const needsReassessing = (n: Pick<Note, 'mark' | 'owner'>) =>
+  !!n.owner && !((n.mark === '✅' && n.owner === 'done') || (n.mark === '🟡' && n.owner === 'partly'));
+
+export interface Note {
+  /** `<page>#<number>`, stable while nobody renumbers the file. */
+  key: string;
+  page: string;
+  n: number;
+  /** The assistant's mark. Read-only in the app. */
+  mark: Mark;
+  /** The owner's mark on the assistant's work ('' = none yet). */
+  owner: OwnerMark;
+  /** The note's words (may hold line breaks), without the mark and without the "(on …)" element. */
+  text: string;
+  /** The element it was left on, e.g. `button.btn.btn-ghost`. */
+  on: string;
+}
+
+export interface PageInfo { page: string; context: string; image: string | null }
+
+type Line = { kind: 'raw'; text: string } | { kind: 'note'; note: Note };
+
+export interface NotesDoc { lines: Line[]; notes: Note[]; pages: PageInfo[] }
+
+const NOTE = /^(\d+)\.\s(.*)$/;
+const MARK = /^(✅|🟡|⬜)️?\s*/u;
+const OWNER = /^\[owner:\s*(done|partly|not done)\]\s*/i;
+
+function splitOn(body: string): { text: string; on: string } {
+  const t = body.replace(/\s+$/, '');
+  const i = t.lastIndexOf(' (on ');
+  if (i >= 0 && t.endsWith(')')) return { text: t.slice(0, i), on: t.slice(i + 5, -1) };
+  return { text: t, on: '' };
+}
+
+export function parseNotes(md: string): NotesDoc {
+  const src = md.replace(/\r\n/g, '\n').split('\n');
+  const lines: Line[] = [];
+  const notes: Note[] = [];
+  const pages: PageInfo[] = [];
+  let page = '';
+  for (let i = 0; i < src.length; i++) {
+    const l = src[i];
+    const h = /^##\s+(.*)$/.exec(l);
+    if (h) { page = h[1].trim(); pages.push({ page, context: '', image: null }); lines.push({ kind: 'raw', text: l }); continue; }
+    const cur = pages[pages.length - 1];
+    if (cur && /^_.*_$/.test(l.trim()) && !cur.context) cur.context = l.trim().slice(1, -1);
+    const img = /^!\[[^\]]*\]\(([^)]+)\)\s*$/.exec(l.trim());
+    if (cur && img && !cur.image) cur.image = img[1];
+    const m = page ? NOTE.exec(l) : null;
+    if (!m) { lines.push({ kind: 'raw', text: l }); continue; }
+    // a note runs on over the following lines until a blank line, the next note or a heading
+    let body = m[2];
+    while (i + 1 < src.length && src[i + 1].trim() !== '' && !NOTE.test(src[i + 1]) && !/^#/.test(src[i + 1])) body += `\n${src[++i]}`;
+    const mk = MARK.exec(body);
+    const mark = (mk ? mk[1] : '') as Mark;
+    if (mk) body = body.slice(mk[0].length);
+    const ow = OWNER.exec(body);
+    const owner = (ow ? ow[1].toLowerCase() : '') as OwnerMark;
+    if (ow) body = body.slice(ow[0].length);
+    const { text, on } = splitOn(body);
+    let key = `${page}#${m[1]}`;
+    for (let k = 2; notes.some((x) => x.key === key); k++) key = `${page}#${m[1]}~${k}`;
+    const note: Note = { key, page, n: Number(m[1]), mark, owner, text, on };
+    notes.push(note); lines.push({ kind: 'note', note });
+  }
+  return { lines, notes, pages };
+}
+
+export const noteLine = (n: Note) => `${n.n}. ${n.mark ? `${n.mark} ` : ''}${n.owner ? `[owner: ${n.owner}] ` : ''}${n.text.trim()}${n.on ? ` (on ${n.on})` : ''}`;
+
+/** The file again, with the notes' current marks and words. Untouched files come back byte for byte (apart from CRLF). */
+export function writeNotes(doc: NotesDoc): string {
+  return doc.lines.map((l) => (l.kind === 'raw' ? l.text : noteLine(l.note))).join('\n');
+}
+
+/** What the app may change on a note: the owner's mark and the words. Never the assistant's mark. */
+export interface NoteEdit { owner?: OwnerMark; text?: string }
+
+/**
+ * Applies edits by note key on the file as it is on GitHub now. Notes that no longer exist are reported in `missing`; an owner's
+ * mark on a note the assistant has since marked ⬜ or left unmarked is not written and is reported in `refused` (the assistant
+ * took the claim back, so there is nothing to judge).
+ */
+export function applyEdits(doc: NotesDoc, edits: Record<string, NoteEdit>): { doc: NotesDoc; missing: string[]; refused: string[] } {
+  const byKey = new Map(doc.notes.map((n) => [n.key, n]));
+  const missing: string[] = [];
+  const refused: string[] = [];
+  const changed = new Map<string, Note>();
+  for (const [k, e] of Object.entries(edits)) {
+    const n = byKey.get(k); if (!n) { missing.push(k); continue; }
+    let owner = n.owner;
+    if (e.owner !== undefined) { if (e.owner === '' || ownerCanMark(n.mark)) owner = e.owner; else refused.push(k); }
+    changed.set(k, { ...n, owner, ...(e.text !== undefined ? { text: e.text } : {}) });
+  }
+  const lines: Line[] = doc.lines.map((l) => (l.kind === 'note' && changed.has(l.note.key) ? { kind: 'note', note: changed.get(l.note.key)! } : l));
+  return { doc: { lines, notes: lines.flatMap((l) => (l.kind === 'note' ? [l.note] : [])), pages: doc.pages }, missing, refused };
+}
+
+export interface Tally { done: number; part: number; open: number; unmarked: number; total: number; reassess: number }
+export function tally(notes: Note[]): Tally {
+  const t: Tally = { done: 0, part: 0, open: 0, unmarked: 0, total: notes.length, reassess: 0 };
+  for (const n of notes) {
+    if (n.mark === '✅') t.done++; else if (n.mark === '🟡') t.part++; else if (n.mark === '⬜') t.open++; else t.unmarked++;
+    if (needsReassessing(n)) t.reassess++;
+  }
+  return t;
+}
+
+/** Really finished: the assistant says ✅ and the owner has not said otherwise. */
+export const finished = (n: Pick<Note, 'mark' | 'owner'>) => n.mark === '✅' && (n.owner === '' || n.owner === 'done');
+
+/** Session folders of one app in the feedback repo (names like 2026-12-14-2103), newest first, or oldest first. */
+export function sessionFolders(names: { name: string; type: string }[], order: 'newest' | 'oldest' = 'newest'): string[] {
+  const list = names.filter((e) => e.type === 'dir' && /^\d{4}-\d{2}-\d{2}-\d{4}$/.test(e.name)).map((e) => e.name).sort();
+  return order === 'newest' ? list.reverse() : list;
+}
+
+/** The context line of a page (`look: expressive · glass: real · window: 1536x810 @1.25x`) as key/value pairs. */
+export function parseContext(line: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of line.split(' · ')) { const i = part.indexOf(': '); if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 2).trim(); }
+  return out;
+}
+
+/** `1536x810 @1.25x` -> the window's size in CSS pixels, or null. */
+export function parseWindow(v: string | undefined): { w: number; h: number } | null {
+  const m = /^(\d+)x(\d+)/.exec(v ?? '');
+  return m ? { w: Number(m[1]), h: Number(m[2]) } : null;
+}

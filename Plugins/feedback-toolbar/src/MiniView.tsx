@@ -1,0 +1,103 @@
+/**
+ * The small window a note's page opens in. Three ways to look at it:
+ * - Live: the page as it is now, in this app, drawn with the look the note was made with (the app's embed mode; your own saved
+ *   look is not touched). You can use it.
+ * - Screenshot: the picture the toolbar took when the note was made (your marks are drawn in it).
+ * - Compare: both on top of each other with a slider; the live page cannot be used while comparing.
+ */
+import * as React from 'react';
+import { host } from './host.ts';
+import { getBlob } from './github.ts';
+import { Icon } from './icons.tsx';
+import { parseContext, parseWindow } from './notesDoc.ts';
+import type { PluginContext } from './hostTypes.ts';
+
+export type MiniMode = 'live' | 'shot' | 'compare';
+export interface MiniTarget { page: string; context: string; image: string | null; sessionPath: string; mode: MiniMode }
+
+export function MiniView({ target, repo, token, ctx, onClose }: { target: MiniTarget; repo: { owner: string; repo: string }; token: string; ctx: PluginContext; onClose: () => void }) {
+  const [mode, setMode] = React.useState<MiniMode>(target.mode);
+  const [split, setSplit] = React.useState(50);
+  const [big, setBig] = React.useState<boolean>(() => ctx.storage.get('miniBig', false));
+  const [shot, setShot] = React.useState<string | null>(null);
+  const [shotErr, setShotErr] = React.useState<string | null>(null);
+  const [liveOnce, setLiveOnce] = React.useState(target.mode !== 'shot');
+  const stageRef = React.useRef<HTMLDivElement>(null);
+  const [stageW, setStageW] = React.useState(0);
+
+  React.useEffect(() => { setMode(target.mode); if (target.mode !== 'shot') setLiveOnce(true); }, [target]);
+  React.useEffect(() => { if (mode !== 'shot') setLiveOnce(true); }, [mode]);
+  React.useEffect(() => ctx.storage.set('miniBig', big), [big, ctx]);
+
+  const look = React.useMemo(() => parseContext(target.context), [target.context]);
+  const win = parseWindow(look.window) ?? { w: Math.max(360, innerWidth), h: Math.max(480, innerHeight) };
+  const preview = React.useMemo(() => host().app.preview(target.page, look), [target.page, look]);
+
+  // the screenshot is only fetched once it is wanted
+  React.useEffect(() => {
+    if (!target.image || mode === 'live' || shot) return;
+    let live = true; let url: string | null = null;
+    getBlob(repo.owner, repo.repo, `${target.sessionPath}/${target.image}`, token)
+      .then((b) => { url = URL.createObjectURL(b); if (live) setShot(url); else URL.revokeObjectURL(url); })
+      .catch((e) => { if (live) setShotErr((e as Error).message); });
+    return () => { live = false; };
+  }, [mode, target.image, target.sessionPath, repo.owner, repo.repo, token, shot]);
+  React.useEffect(() => () => { if (shot) URL.revokeObjectURL(shot); }, [shot]);
+  React.useEffect(() => { setShot(null); setShotErr(null); }, [target.sessionPath, target.image]);
+
+  React.useLayoutEffect(() => {
+    const el = stageRef.current; if (!el) return;
+    const ro = new ResizeObserver(() => setStageW(el.clientWidth));
+    ro.observe(el); setStageW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+
+  React.useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  }, [onClose]);
+
+  const scale = stageW ? stageW / win.w : 0;
+  const stageH = Math.round(win.h * scale);
+  const showLive = mode !== 'shot';
+  const showShot = mode !== 'live';
+  const modes: { id: MiniMode; label: string; icon: 'live' | 'image' | 'compare'; off?: boolean }[] = [
+    { id: 'live', label: 'Live page', icon: 'live' },
+    { id: 'shot', label: 'Screenshot', icon: 'image', off: !target.image },
+    { id: 'compare', label: 'Compare', icon: 'compare', off: !target.image },
+  ];
+
+  const node = <div className="tfb-mini card" data-feedback="" data-size={big ? 'big' : 'small'} role="dialog" aria-label={`The page ${target.page}`}>
+    <header>
+      <span className="tfb-title" title={target.page}>{target.page}</span>
+      <button className="btn btn-ghost tfb-tight" onClick={() => setBig((b) => !b)} title={big ? 'Make the window smaller' : 'Make the window bigger'}>{big ? 'Smaller' : 'Bigger'}</button>
+      <button className="btn btn-ghost tfb-tight" onClick={() => { ctx.navigate(target.page); onClose(); }} title="Leave this page and go to the real one"><Icon name="go" size={14} />Go there</button>
+      <button className="btn btn-ghost tfb-tight" onClick={onClose} aria-label="Close"><Icon name="x" size={14} /></button>
+    </header>
+    <div className="tfb-row">
+      <div className="tfb-seg" role="tablist" aria-label="What to show">
+        {modes.map((m) => <button key={m.id} role="tab" aria-selected={mode === m.id} disabled={m.off} title={m.off ? 'This page has no screenshot' : undefined}
+          className={`btn ${mode === m.id ? 'btn-accent' : ''}`} onClick={() => setMode(m.id)}><Icon name={m.icon} size={13} />{m.label}</button>)}
+      </div>
+      {mode === 'compare' && <span className="tfb-small tfb-muted">Left: now. Right: when the note was made.</span>}
+    </div>
+    {preview.notes.length > 0 && showLive && <p className="tfb-small tfb-muted">{preview.notes.join(' ')}</p>}
+    {showShot && shotErr && <p className="tfb-small" style={{ color: 'hsl(var(--bad))' }}>Could not load the screenshot: {shotErr}</p>}
+    <div ref={stageRef} className="tfb-stage" style={{ height: stageH || 240 }}>
+      {scale > 0 && <div className="tfb-inner" style={{ width: win.w, height: win.h, transform: `scale(${scale})` }}>
+        {liveOnce && <iframe src={preview.url} title={`Live: ${target.page}`} style={{ visibility: showLive ? 'visible' : 'hidden', pointerEvents: mode === 'live' ? 'auto' : 'none' }} />}
+        {showShot && shot && <div className="tfb-layer" style={{ clipPath: mode === 'compare' ? `inset(0 0 0 ${split}%)` : undefined, background: 'hsl(var(--bg))' }}><img src={shot} alt={`Screenshot of ${target.page} when the note was made`} /></div>}
+        {showShot && !shot && !shotErr && <p className="tfb-tag" style={{ left: 8 }}>Loading the screenshot…</p>}
+      </div>}
+      {mode === 'compare' && shot && <>
+        <div className="tfb-split" style={{ left: `${split}%` }} />
+        <span className="tfb-tag" style={{ left: 6 }}>Now</span>
+        <span className="tfb-tag" style={{ right: 6 }}>Then</span>
+      </>}
+    </div>
+    {mode === 'compare' && <input className="tfb-range bt-range" type="range" min={0} max={100} step={0.5} value={split} onChange={(e) => setSplit(Number(e.target.value))} aria-label="Where the two pictures meet" />}
+    {showLive && <p className="tfb-small tfb-muted">Shown at the window size the note was made at ({win.w} x {win.h}), scaled to fit.</p>}
+  </div>;
+  return host().ReactDOM.createPortal(node, document.body);
+}
