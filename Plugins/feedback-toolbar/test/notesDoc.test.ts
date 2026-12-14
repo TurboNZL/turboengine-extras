@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEdits, finished, needsReassessing, parseContext, parseNotes, parseWindow, sessionFolders, tally, writeNotes } from '../src/notesDoc.ts';
+import { applyEdits, finished, needsReassessing, progress, parseContext, parseNotes, parseWindow, sessionFolders, tally, writeNotes } from '../src/notesDoc.ts';
 import { orderSessions, passes } from '../src/boardPure.ts';
 
 const SAMPLE = `# Feedback for TurboMusic
@@ -54,6 +54,8 @@ describe('feedback notes', () => {
     expect(out).toContain('4. no element here');
     expect(missing).toEqual(['/gone#9']);
     expect(refused).toEqual(['/#1']);
+    // "irrelevant" can go on any note
+    expect(writeNotes(applyEdits(parseNotes(SAMPLE), { '/#1': { owner: 'irrelevant' } }).doc)).toContain('1. ⬜ [owner: irrelevant] first');
     expect(parseNotes(out).notes.map((n) => `${n.mark}|${n.owner}`)).toEqual(['|', '✅|partly', '🟡|', '|', '⬜|']);
   });
   it('reads follow-ups back and keeps untouched ones byte for byte', () => {
@@ -75,13 +77,19 @@ describe('feedback notes', () => {
     expect(needsReassessing({ mark: '✅', owner: 'done' })).toBe(false);
     expect(needsReassessing({ mark: '✅', owner: 'partly' })).toBe(true);
     expect(needsReassessing({ mark: '🟡', owner: 'partly' })).toBe(false);
-    expect(needsReassessing({ mark: '🟡', owner: 'done' })).toBe(true);
+    expect(needsReassessing({ mark: '🟡', owner: 'done' })).toBe(false); // you checked it: done
+    expect(needsReassessing({ mark: '🟡', owner: 'not done' })).toBe(true);
+    expect(needsReassessing({ mark: '⬜', owner: 'irrelevant' })).toBe(false);
+    expect(finished({ mark: '🟡', owner: 'done' })).toBe(true);
+    expect(finished({ mark: '', owner: 'irrelevant' })).toBe(true);
+    expect(progress([{ mark: '✅', owner: 'done' }, { mark: '✅', owner: '' }, { mark: '🟡', owner: '' }, { mark: '⬜', owner: 'irrelevant' }]))
+      .toEqual({ relevant: 3, done: 2, verified: 1, pctDone: 67, pctVerified: 33 });
     expect(needsReassessing({ mark: '✅', owner: '' })).toBe(false);
     expect(finished({ mark: '✅', owner: '' })).toBe(true);
     expect(finished({ mark: '✅', owner: 'not done' })).toBe(false);
   });
   it('filters', () => {
-    const n = (mark: '✅' | '🟡' | '⬜' | '', owner: '' | 'done' | 'partly' | 'not done' = '') => ({ mark, owner });
+    const n = (mark: '✅' | '🟡' | '⬜' | '', owner: '' | 'done' | 'partly' | 'not done' | 'irrelevant' = '') => ({ mark, owner });
     expect(passes('open', n('✅'))).toBe(true);
     expect(passes('open', n('✅', 'done'))).toBe(false);
     expect(passes('todo', n('✅'))).toBe(false);
@@ -90,6 +98,9 @@ describe('feedback notes', () => {
     expect(passes('judge', n('🟡'))).toBe(true);
     expect(passes('judge', n('🟡', 'partly'))).toBe(false);
     expect(passes('judge', n('⬜'))).toBe(false);
+    expect(passes('open', n('⬜', 'irrelevant'))).toBe(false);
+    expect(passes('irrelevant', n('⬜', 'irrelevant'))).toBe(true);
+    expect(passes('reassess', n('🟡', 'done'))).toBe(false);
     expect(passes('reassess', n('✅', 'partly'))).toBe(true);
     expect(passes('none', n(''))).toBe(true);
   });

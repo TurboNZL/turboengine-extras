@@ -5,6 +5,8 @@ For any TurboNZL app that has the turboengine **`plugins`** module (plugin API 2
 Two switches on its page (Settings > Plugins > Feedback toolbar > Open):
 
 - **Show the feedback toolbar**: pen, pin with a note, select an element, eraser, next page, Send. A session is a draft on the device until sent; Send uploads `notes.md`, `annotations.json` and one screenshot per page to the feedback repository (default `TurboNZL/turbofeedback`), folder `<app>/<YYYY-MM-DD-HHMM>/`. The app's name and folder come from the app (`host.app`).
+The toolbar sits in the browser's top layer (above every dialog, popup and overlay of the app; raised again when the app opens a new one). If a switch is on but the toolbar is not running (after downloading a new version the old copy stops and the new one only starts when the plugin is switched off and on, or the app restarts), the page says so.
+
 - **Show the Record button**: a **Record** button on the same toolbar (with the drawing tools off, the toolbar shows just this button). It records what the page does while you reproduce a problem and, on Stop, sends `recording.json` to `<app>/debug-<time>/`. A recording that cannot be sent stays on the device.
 
 ## Recordings and their recipe
@@ -29,7 +31,7 @@ The page lists recordings kept on this device (Send, Download, Delete, a note) a
 
 ## Notes and marks
 
-One card per note, newest or oldest session first, with Claude's mark (✅ done, 🟡 partly or not confirmed, ⬜ not done, none = not looked at). Your note and Claude's mark are read-only here. On a note Claude marked ✅ or 🟡 you can add **your** mark: done, partly done or not actually done (press it again to take it off). **Add a follow-up** writes more on any note. **Send marks** writes only your marks and follow-ups back.
+One card per note, newest or oldest session first, with Claude's mark (✅ done, 🟡 partly or not confirmed, ⬜ not done, none = not looked at). Your note and Claude's mark are read-only here. On a note Claude marked ✅ or 🟡 you can add **your** mark: done, partly done or not actually done; **irrelevant** can go on any note (press a mark again to take it off). Each session in the list, and the bar above the cards, shows the percentage **done** (Claude's ✅ that you have not disputed, or your done) and **verified** (your done), counting only notes that are not irrelevant. **Add a follow-up** writes more on any note. **Send marks** writes only your marks and follow-ups back.
 
 **Open page** opens a small window with the note at the top and the page as it is now, drawn with the look, colours, glass, layout, interface size and window size the note was made with (the app's embed mode; your own settings are not changed), with a ring where the note was left. If the app draws its own window frame, a copy of it is put on the preview so it lines up with the screenshot. If that look or those colours no longer exist, it says so and uses yours. **Screenshot** shows the picture taken when the note was made. **Compare** puts both on top of each other with a slider; the live page cannot be used while comparing. **Go there** leaves for the real page.
 
@@ -41,7 +43,7 @@ One card per note, newest or oldest session first, with Claude's mark (✅ done,
    ↳ claude 2026-12-15: Fixed the scroll offset.
 ```
 
-The owner's mark comes right after Claude's, only on ✅ or 🟡 notes. Follow-ups are indented `↳ owner|claude YYYY-MM-DD:` lines under the note (more lines of one follow-up are indented further). The app never changes Claude's mark or the note's words, and a coding session never changes the owner's mark or follow-ups: when an owner's mark disagrees with its own (anything other than ✅ + done or 🟡 + partly), the session looks at that note again and updates **its own** mark; it answers a follow-up with a `↳ claude` line. `src/notesDoc.ts` reads and writes the file without changing anything else (an untouched file is written back byte for byte).
+The owner's mark comes right after Claude's: done, partly or not done only on ✅ or 🟡 notes, irrelevant on any note. Follow-ups are indented `↳ owner|claude YYYY-MM-DD:` lines under the note (more lines of one follow-up are indented further). The app never changes Claude's mark or the note's words, and a coding session never changes the owner's mark or follow-ups: when the owner's mark is "not done", or "partly" on a ✅, the session looks at that note again; the owner's "done" (also on a 🟡) means it is done, and "irrelevant" means leave it and updates **its own** mark; it answers a follow-up with a `↳ claude` line. `src/notesDoc.ts` reads and writes the file without changing anything else (an untouched file is written back byte for byte).
 
 ## Building
 

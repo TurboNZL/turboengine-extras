@@ -22,15 +22,18 @@ export const MARKS: { mark: Mark; label: string }[] = [
   { mark: '✅', label: 'Done' }, { mark: '🟡', label: 'Partly / unconfirmed' }, { mark: '⬜', label: 'Not done' }, { mark: '', label: 'Not looked at' },
 ];
 
-export type OwnerMark = '' | 'done' | 'partly' | 'not done';
+export type OwnerMark = '' | 'done' | 'partly' | 'not done' | 'irrelevant';
 export const OWNER_MARKS: { mark: OwnerMark; label: string }[] = [
-  { mark: 'done', label: 'Done' }, { mark: 'partly', label: 'Partly done' }, { mark: 'not done', label: 'Not actually done' },
+  { mark: 'done', label: 'Done' }, { mark: 'partly', label: 'Partly done' }, { mark: 'not done', label: 'Not actually done' }, { mark: 'irrelevant', label: 'Irrelevant' },
 ];
-/** The owner can only judge work the assistant says it did (fully or partly). */
-export const ownerCanMark = (assistant: Mark) => assistant === '✅' || assistant === '🟡';
-/** True when the owner's mark says something other than the assistant's: the assistant has to look again. */
+/** The owner judges work the assistant says it did (fully or partly); "irrelevant" can go on any note. */
+export const ownerCanMark = (assistant: Mark, owner: OwnerMark = 'done') => owner === '' || owner === 'irrelevant' || assistant === '✅' || assistant === '🟡';
+/**
+ * True when the owner's mark asks the assistant to look again: "not done", or "partly" on work the assistant called done.
+ * "done" (also on 🟡: the owner checked it and it is done) and "irrelevant" never do.
+ */
 export const needsReassessing = (n: Pick<Note, 'mark' | 'owner'>) =>
-  !!n.owner && !((n.mark === '✅' && n.owner === 'done') || (n.mark === '🟡' && n.owner === 'partly'));
+  n.owner === 'not done' || (n.owner === 'partly' && n.mark !== '🟡');
 
 export type Who = 'owner' | 'claude';
 export interface Followup {
@@ -67,7 +70,7 @@ export interface NotesDoc { lines: Line[]; notes: Note[]; pages: PageInfo[] }
 
 const NOTE = /^(\d+)\.\s(.*)$/;
 const MARK = /^(✅|🟡|⬜)️?\s*/u;
-const OWNER = /^\[owner:\s*(done|partly|not done)\]\s*/i;
+const OWNER = /^\[owner:\s*(done|partly|not done|irrelevant)\]\s*/i;
 const FOLLOW = /^\s+↳\s*(owner|claude)\b\s*(\d{4}-\d{2}-\d{2})?\s*:\s*(.*)$/i;
 
 function splitOn(body: string): { text: string; on: string } {
@@ -152,7 +155,7 @@ export function applyEdits(doc: NotesDoc, edits: Record<string, NoteEdit>): { do
   for (const [k, e] of Object.entries(edits)) {
     const n = byKey.get(k); if (!n) { missing.push(k); continue; }
     let owner = n.owner;
-    if (e.owner !== undefined) { if (e.owner === '' || ownerCanMark(n.mark)) owner = e.owner; else refused.push(k); }
+    if (e.owner !== undefined) { if (ownerCanMark(n.mark, e.owner)) owner = e.owner; else refused.push(k); }
     const add = (e.add ?? []).filter((a) => a && typeof a.text === 'string' && a.text.trim()).map((a): Followup => ({ who: 'owner', date: /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : '', text: a.text.trim() }));
     changed.set(k, { ...n, owner, followups: [...n.followups, ...add] });
   }
@@ -170,8 +173,17 @@ export function tally(notes: Note[]): Tally {
   return t;
 }
 
-/** Really finished: the assistant says ✅ and the owner has not said otherwise. */
-export const finished = (n: Pick<Note, 'mark' | 'owner'>) => n.mark === '✅' && (n.owner === '' || n.owner === 'done');
+/** Really finished: the owner says done (or that it no longer matters), or the assistant says ✅ and the owner has not said otherwise. */
+export const finished = (n: Pick<Note, 'mark' | 'owner'>) => n.owner === 'done' || n.owner === 'irrelevant' || (n.mark === '✅' && n.owner === '');
+
+/** Done and verified as shares of the notes that still matter (notes marked irrelevant are left out of both). */
+export function progress(notes: Pick<Note, 'mark' | 'owner'>[]): { relevant: number; done: number; verified: number; pctDone: number; pctVerified: number } {
+  const rel = notes.filter((n) => n.owner !== 'irrelevant');
+  const done = rel.filter(finished).length;
+  const verified = rel.filter((n) => n.owner === 'done').length;
+  const pct = (x: number) => (rel.length ? Math.round((x / rel.length) * 100) : 100);
+  return { relevant: rel.length, done, verified, pctDone: pct(done), pctVerified: pct(verified) };
+}
 
 /** Session folders of one app in the feedback repo (names like 2026-12-14-2103), newest first, or oldest first. */
 export function sessionFolders(names: { name: string; type: string }[], order: 'newest' | 'oldest' = 'newest'): string[] {

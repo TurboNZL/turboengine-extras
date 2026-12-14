@@ -44,6 +44,12 @@ const css = `
 .tfb-split{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:hsl(var(--accent));box-shadow:0 0 0 1px rgba(0,0,0,.35);pointer-events:none}
 .tfb-tag{position:absolute;top:6px;padding:.1rem .45rem;border-radius:6px;font-size:.7rem;background:rgba(0,0,0,.65);color:#fff;pointer-events:none}
 .tfb-range{width:100%}
+.tfb-progress{display:grid;grid-template-columns:auto minmax(4rem,1fr);gap:.35rem .75rem;align-items:center;font-size:.85rem}
+.tfb-progress>.tfb-small{grid-column:1/-1}
+.tfb-bar{display:block;height:.5rem;border-radius:999px;background:hsl(var(--line));overflow:hidden}
+.tfb-bar>i{display:block;height:100%;background:hsl(var(--accent));border-radius:inherit}
+.tfb-bar>i[data-v]{background:hsl(var(--good))}
+.tfb-warn{padding:.6rem .75rem;border-radius:calc(var(--radius) * .5);border:1px solid hsl(var(--warn)/.6);background:hsl(var(--warn)/.12);font-size:.875rem}
 .tfb-cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.6rem}
 .tfb-where{flex:1 1 12rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.8rem}
 .tfb-note-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.9rem;line-height:1.45}

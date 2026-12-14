@@ -13,6 +13,7 @@ import { getText } from './github.ts';
 import { MARK_WORDS } from './boardPure.ts';
 import { parseContext, parseWindow, type Note } from './notesDoc.ts';
 import type { PluginContext } from './hostTypes.ts';
+import { addFrame } from './frameCopy.ts';
 
 export type MiniMode = 'live' | 'shot' | 'compare';
 export interface MiniTarget { page: string; context: string; image: string | null; sessionPath: string; mode: MiniMode; note?: Note }
@@ -30,41 +31,6 @@ function spotOf(json: string, page: string, n: number): Spot {
   return null;
 }
 
-/**
- * The window frame the app draws itself (theme-drawn title bar, `.bt-wf`, turboengine window-frame module) exists only in the
- * top window, so the page inside the mini view has none and sits higher than in the screenshot. A copy is put in the same place
- * inside the preview (picture only: its buttons do nothing and it never drags the real window).
- */
-function addFrame(frame: HTMLIFrameElement): () => void {
-  const mine = document.querySelector<HTMLElement>('.bt-wf');
-  const parent = mine?.parentElement;
-  if (!mine || !parent) return () => undefined;
-  const sel = [...parent.classList].map((c) => `.${CSS.escape(c)}`).join('') || parent.tagName.toLowerCase();
-  let obs: MutationObserver | null = null;
-  const place = () => {
-    const doc = frame.contentDocument; if (!doc) return false;
-    if (doc.querySelector('.bt-wf')) return true;
-    const host = doc.querySelector(sel); if (!host) return false;
-    const copy = mine.cloneNode(true) as HTMLElement;
-    copy.dataset.feedbackCopy = '';
-    for (const el of [copy, ...copy.querySelectorAll<HTMLElement>('*')]) { el.style.setProperty('-webkit-app-region', 'no-drag'); el.removeAttribute('id'); }
-    copy.style.pointerEvents = 'none';
-    host.insertBefore(copy, host.firstChild);
-    return true;
-  };
-  const onLoad = () => {
-    obs?.disconnect();
-    const doc = frame.contentDocument; if (!doc) return;
-    if (place()) return;
-    obs = new MutationObserver(() => { if (place()) obs?.disconnect(); });
-    obs.observe(doc.documentElement, { childList: true, subtree: true });
-    setTimeout(() => obs?.disconnect(), 15000);
-  };
-  frame.addEventListener('load', onLoad);
-  if (frame.contentDocument?.readyState === 'complete') onLoad();
-  return () => { frame.removeEventListener('load', onLoad); obs?.disconnect(); };
-}
-
 export function MiniView({ target, repo, token, ctx, onClose }: { target: MiniTarget; repo: { owner: string; repo: string }; token: string; ctx: PluginContext; onClose: () => void }) {
   const [mode, setMode] = React.useState<MiniMode>(target.mode);
   const [split, setSplit] = React.useState(50);
@@ -73,8 +39,13 @@ export function MiniView({ target, repo, token, ctx, onClose }: { target: MiniTa
   const [shotErr, setShotErr] = React.useState<string | null>(null);
   const [liveOnce, setLiveOnce] = React.useState(target.mode !== 'shot');
   const stageRef = React.useRef<HTMLDivElement>(null);
-  const frameRef = React.useRef<HTMLIFrameElement>(null);
   const hasFrame = !!document.querySelector('.bt-wf');
+  // the iframe only appears once the window has measured itself, so the frame copy is attached when the element arrives
+  const unhook = React.useRef<(() => void) | null>(null);
+  const frameRef = React.useCallback((el: HTMLIFrameElement | null) => {
+    unhook.current?.(); unhook.current = null;
+    if (el && hasFrame) unhook.current = addFrame(el);
+  }, [hasFrame]);
   const [spot, setSpot] = React.useState<Spot>(null);
   const [stageW, setStageW] = React.useState(0);
 
@@ -107,7 +78,6 @@ export function MiniView({ target, repo, token, ctx, onClose }: { target: MiniTa
     return () => { live = false; };
   }, [target.sessionPath, target.page, target.note, repo.owner, repo.repo, token]);
 
-  React.useEffect(() => { const f = frameRef.current; return f && hasFrame ? addFrame(f) : undefined; }, [liveOnce, hasFrame, preview.url]);
 
   React.useLayoutEffect(() => {
     const el = stageRef.current; if (!el) return;

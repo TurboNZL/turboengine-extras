@@ -1,7 +1,7 @@
 /** The board's filters and session order (pure, tested). */
-import { finished, needsReassessing, ownerCanMark, type Note } from './notesDoc.ts';
+import { finished, needsReassessing, type Note } from './notesDoc.ts';
 
-export type Filter = 'open' | 'todo' | 'judge' | 'reassess' | 'all' | '✅' | '🟡' | '⬜' | 'none';
+export type Filter = 'open' | 'todo' | 'judge' | 'irrelevant' | 'reassess' | 'all' | '✅' | '🟡' | '⬜' | 'none';
 export type Order = 'newest' | 'oldest';
 
 export const FILTERS: { value: Filter; label: string }[] = [
@@ -9,11 +9,12 @@ export const FILTERS: { value: Filter; label: string }[] = [
   { value: 'todo', label: 'Claude still has work to do' },
   { value: 'judge', label: 'Waiting for your mark (Claude says done or partly)' },
   { value: 'reassess', label: 'You disagreed (Claude looks again)' },
+  { value: 'irrelevant', label: 'Marked irrelevant by you' },
   { value: 'all', label: 'Every note' },
   { value: '✅', label: '✅ Claude: done' }, { value: '🟡', label: '🟡 Claude: partly / unconfirmed' }, { value: '⬜', label: '⬜ Claude: not done' }, { value: 'none', label: 'Claude has not looked yet' },
 ];
 export const passes = (f: Filter, n: Pick<Note, 'mark' | 'owner'>) =>
-  f === 'all' ? true : f === 'open' ? !(n.mark === '✅' && n.owner === 'done') : f === 'todo' ? !finished(n) : f === 'judge' ? ownerCanMark(n.mark) && !n.owner : f === 'reassess' ? needsReassessing(n)
+  f === 'all' ? true : f === 'open' ? n.owner !== 'done' && n.owner !== 'irrelevant' : f === 'todo' ? !finished(n) : f === 'judge' ? (n.mark === '✅' || n.mark === '🟡') && !n.owner : f === 'irrelevant' ? n.owner === 'irrelevant' : f === 'reassess' ? needsReassessing(n)
     : f === 'none' ? n.mark === '' : n.mark === f;
 
 export const MARK_WORDS: Record<Note['mark'], string> = { '✅': 'Done', '🟡': 'Partly / unconfirmed', '⬜': 'Not done', '': 'Not looked at' };

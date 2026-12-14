@@ -8,7 +8,7 @@
 import * as React from 'react';
 import { toPng } from 'html-to-image';
 import { useHostReact } from './react-shim.ts';
-import { bindStorage, host, onSettings, readSettings, setHost, storage } from './host.ts';
+import { bindStorage, host, onSettings, readSettings, setHost, storage, writeSettings } from './host.ts';
 import type { PluginContext, PluginHost, TurboPlugin } from './hostTypes.ts';
 import { PLUGIN_API } from './hostTypes.ts';
 import { createFeedback } from './feedback.ts';
@@ -18,8 +18,9 @@ import { ensureStyles } from './styles.ts';
 import { SettingsCard } from './SettingsCard.tsx';
 import { RecordingsPanel, recordingsChanged } from './Recordings.tsx';
 import { TodoBoard } from './TodoBoard.tsx';
+import { useSettings } from './useSettings.ts';
 
-export const VERSION = '2.1.0';
+export const VERSION = '2.2.0';
 
 let fb: ReturnType<typeof createFeedback> | null = null;
 let running = false;
@@ -76,10 +77,12 @@ function activate(ctx: PluginContext) {
     history.pushState = (...a: Parameters<History['pushState']>) => { push(...a); fb?.pageChanged(); };
   }
   fb.refresh();
+  writeSettings({}); // the plugin page redraws (its "not running" line goes)
   return () => {
     running = false;
     if (rec.recording()) { clearInterval(tick); const r = rec.stop('you'); if (r) void finish(r); }
     fb?.refresh();
+    writeSettings({});
   };
 }
 
@@ -88,8 +91,12 @@ function Page({ ctx }: { ctx: PluginContext }) {
   toast = ctx.toast;
   React.useEffect(() => { ensureStyles(); }, []);
   const { Section } = host().ui;
+  const s = useSettings();
   return <>
-    <Section title="Feedback toolbar"><SettingsCard /></Section>
+    <Section title="Feedback toolbar">
+      {(s.on || s.rec) && !running && <p className="tfb-warn" role="status">The toolbar is not running, so it cannot show yet. Switch this plugin off and on again with the switch at the top of this page{' '}(after downloading a new version the old one stops and the new one only starts then, or when the app restarts).</p>}
+      <SettingsCard />
+    </Section>
     <Section title="Recordings"><RecordingsPanel ctx={ctx} /></Section>
     <Section title="Notes and marks">
       <p className="tfb-small tfb-muted">Every note you have sent, one card each, with Claude's mark (✅ done, 🟡 partly or not confirmed on a real device, ⬜ not done yet). Your notes and Claude's marks cannot be changed here. Where Claude says a note is done or partly done, add your own mark: done, partly done or not actually done; when it disagrees, the next session looks at that note again. Add a follow-up to say more about any note. <span className="tfb-mono">Open page</span> shows the page in a small window with the look the note was made with; <span className="tfb-mono">Screenshot</span> shows the picture taken then, and Compare puts the two side by side.</p>

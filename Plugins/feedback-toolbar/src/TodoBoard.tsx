@@ -13,7 +13,7 @@ import { getText, listDir, putText, GitHubError } from './github.ts';
 import { Icon } from './icons.tsx';
 import { MiniView, type MiniTarget } from './MiniView.tsx';
 import {
-  applyEdits, finished, needsReassessing, OWNER_MARKS, ownerCanMark, parseNotes, sessionFolders, tally, writeNotes,
+  applyEdits, needsReassessing, OWNER_MARKS, ownerCanMark, parseNotes, progress, sessionFolders, writeNotes,
   type Note, type NoteEdit, type NotesDoc,
 } from './notesDoc.ts';
 import { FILTERS, MARK_WORDS, markKind, orderSessions, passes, type Filter, type Order } from './boardPure.ts';
@@ -26,6 +26,8 @@ type ViewNote = Note & { edited: boolean; pending: { text: string; date: string 
 interface Item { s: SessionRef; note: ViewNote; orig: Note; page: PageInfo }
 const today = () => { const d = new Date(); const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 const STEP = 40;
+/** The notes with your unsent marks applied, so the percentages move as you mark. */
+const applyAll = (notes: Note[], e: Record<string, NoteEdit> | undefined): Note[] => notes.map((n) => (e?.[n.key]?.owner !== undefined ? { ...n, owner: e[n.key].owner! } : n));
 
 export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   const { Select } = host().ui;
@@ -119,9 +121,13 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   if (!repo || !token) return <p className="tfb-small tfb-muted">Fill in the repository and a GitHub token above (Contents: read and write on that repository) to see the notes and send your marks.</p>;
 
   const options = [{ value: '*', label: 'Every session' }, ...orderSessions(sessions ?? [], order).map((sess) => {
-    const t = tally(loaded[sess.path].doc.notes);
-    return { value: sess.path, label: `${sess.name}${sess.done ? ' (done folder)' : ''} · ${t.total - t.done} of ${t.total} not done${t.reassess ? ` · ${t.reassess} to look at again` : ''}` };
+    const notes = applyAll(loaded[sess.path].doc.notes, edits[sess.path]);
+    const p = progress(notes); const again = notes.filter(needsReassessing).length;
+    return { value: sess.path, label: `${sess.name}${sess.done ? ' (done folder)' : ''} · ${p.pctDone}% done · ${p.pctVerified}% verified${again ? ` · ${again} to look at again` : ''}` };
   })];
+  const shownSessions = sessions ? (which === '*' ? sessions : sessions.filter((x) => x.path === which)) : [];
+  const allNotes = shownSessions.flatMap((sess) => applyAll(loaded[sess.path].doc.notes, edits[sess.path]));
+  const total = progress(allNotes);
 
   const edit = (path: string, original: Note, patch: NoteEdit) => setEdits((all) => {
     const cur: NoteEdit = { ...(all[path]?.[original.key] ?? {}), ...patch };
@@ -146,6 +152,11 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       </div>
       {msg && <p className="tfb-small tfb-muted" role="status" aria-live="polite">{msg}</p>}
       {busy === 'load' && !sessions && <p className="tfb-small tfb-muted">Reading the notes…</p>}
+      {sessions && allNotes.length > 0 && <div className="tfb-progress" role="status">
+        <span><b>{total.pctDone}%</b> done</span><span className="tfb-bar"><i style={{ width: `${total.pctDone}%` }} /></span>
+        <span><b>{total.pctVerified}%</b> verified by you</span><span className="tfb-bar"><i data-v="" style={{ width: `${total.pctVerified}%` }} /></span>
+        <span className="tfb-small tfb-muted">{total.done} of {total.relevant} done, {total.verified} verified{allNotes.length > total.relevant ? `, ${allNotes.length - total.relevant} irrelevant` : ''}</span>
+      </div>}
       {sessions && !items.length && <p className="tfb-small tfb-muted">No notes match.</p>}
       <ol className="tfb-cards">
         {items.slice(0, shown).map((it) => (
@@ -181,7 +192,7 @@ function NoteCard({ item, showSession, open, onEdit }: { item: Item; showSession
   const [draft, setDraft] = React.useState('');
   // feedback pages are app paths; anything else (a full address) is not opened from here
   const canOpen = page.page.startsWith('/') && !page.page.startsWith('//');
-  const can = ownerCanMark(n.mark);
+  const can = n.mark === '✅' || n.mark === '🟡';
   const again = needsReassessing(n);
   const add = () => { if (!draft.trim()) return; onEdit({ add: [...n.pending, { text: draft.trim(), date: today() }] }); setDraft(''); setWriting(false); };
   return (
@@ -201,12 +212,13 @@ function NoteCard({ item, showSession, open, onEdit }: { item: Item; showSession
       </ul>}
       <div className="tfb-row">
         <span className="tfb-badge" data-k={markKind(n.mark)} title="Claude's mark. Only Claude changes it.">{n.mark ? `${n.mark} ` : ''}Claude: {MARK_WORDS[n.mark]}</span>
-        {can ? <div role="radiogroup" aria-label={`Your mark for note ${n.n}`} className="tfb-row" style={{ gap: '.25rem' }}>
+        <div role="radiogroup" aria-label={`Your mark for note ${n.n}`} className="tfb-row" style={{ gap: '.25rem' }}>
           <span className="tfb-small tfb-muted">You:</span>
-          {OWNER_MARKS.map((m) => (
+          {OWNER_MARKS.filter((m) => ownerCanMark(n.mark, m.mark)).map((m) => (
             <button key={m.mark} role="radio" aria-checked={n.owner === m.mark} data-selected={n.owner === m.mark || undefined}
               className={`btn tfb-chip ${n.owner === m.mark ? 'btn-accent' : ''}`} onClick={() => onEdit({ owner: n.owner === m.mark ? '' : m.mark })}>{m.label}</button>))}
-        </div> : <span className="tfb-small tfb-muted">{n.mark === '⬜' ? 'Nothing to judge yet: Claude says it is not done.' : 'Nothing to judge yet: Claude has not worked on it.'}</span>}
+          {!can && <span className="tfb-small tfb-muted">{n.mark === '⬜' ? '(Claude says it is not done yet)' : '(Claude has not worked on it yet)'}</span>}
+        </div>
         {again && <span className="tfb-badge" data-k="re">Claude looks at it again</span>}
         {n.edited && <span className="tfb-small tfb-muted">changed, not sent</span>}
         {!writing && <button className="btn btn-ghost tfb-tight" onClick={() => setWriting(true)}>Add a follow-up</button>}

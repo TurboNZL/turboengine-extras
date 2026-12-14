@@ -34,6 +34,7 @@ export interface FeedbackOptions {
 }
 
 const css = `
+:where(.fb-bar,.fb-pin,.fb-note,.fb-view,.fb-ov,.fb-hl,.fb-toast)[popover]{inset:auto;margin:0;border:0;padding:0;overflow:visible;color:inherit;background:transparent;width:auto;height:auto;max-width:none;max-height:none}
 .fb-bar{position:fixed;z-index:2147483000;right:12px;bottom:84px;display:flex;gap:4px;padding:6px;border-radius:14px;background:rgba(20,20,26,.92);color:#fff;font:13px system-ui;box-shadow:0 6px 24px rgba(0,0,0,.45);align-items:center}
 .fb-bar button{all:unset;cursor:pointer;padding:6px 10px;border-radius:9px}.fb-bar button:hover,.fb-bar button[data-on=true]{background:rgba(255,255,255,.18)}
 .fb-bar{user-select:none}.fb-bar .fb-grip{cursor:grab;padding:6px 4px;opacity:.6;touch-action:none;user-select:none}.fb-bar .fb-grip:active{cursor:grabbing}.fb-bar .fb-count{opacity:.7;padding:0 6px}.fb-ov{position:fixed;inset:0;z-index:2147482990;cursor:crosshair;touch-action:none}
@@ -45,6 +46,40 @@ const css = `
 .fb-hl{position:fixed;z-index:2147482992;pointer-events:none;border:2px solid #4da3ff;background:rgba(77,163,255,.18);border-radius:4px;transition:all .06s}
 .fb-toast{position:fixed;z-index:2147483002;left:50%;bottom:24px;transform:translateX(-50%);padding:8px 14px;border-radius:10px;background:#1b1b22;color:#fff;font:13px system-ui}`;
 
+/**
+ * Everything the toolbar draws goes in the browser's top layer (as a manual popover), which sits above every z-index and every
+ * dialog or popover the app opens before it. When the app opens one later, ours are raised again so they stay on top.
+ * Browsers without popovers fall back to the highest z-index.
+ */
+const TOP_ORDER = '.fb-view,.fb-ov,.fb-hl,.fb-pin,.fb-bar,.fb-note,.fb-toast';
+const canTop = () => typeof HTMLElement !== 'undefined' && typeof (HTMLElement.prototype as { showPopover?: unknown }).showPopover === 'function';
+function raise(e: HTMLElement) {
+  if (!canTop() || !e.isConnected) return;
+  const focused = e.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+  try {
+    if (!e.hasAttribute('popover')) e.setAttribute('popover', 'manual');
+    if (e.matches(':popover-open')) e.hidePopover();
+    e.showPopover();
+  } catch { /* stays a plain fixed element */ }
+  focused?.focus();
+}
+export function lift(e: HTMLElement) { document.body.append(e); raise(e); }
+let watching = false;
+function keepOnTop() {
+  if (watching || typeof MutationObserver === 'undefined' || !canTop()) return;
+  watching = true;
+  let queued = false;
+  const again = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; document.querySelectorAll<HTMLElement>(TOP_ORDER).forEach(raise); }); };
+  const foreign = (n: Node) => n instanceof HTMLElement && !n.closest(TOP_ORDER) && (n.matches('dialog[open], [popover]') || !!n.querySelector?.('dialog[open], [popover]'));
+  new MutationObserver((list) => {
+    for (const m of list) {
+      if (m.type === 'attributes' ? foreign(m.target) : [...m.addedNodes].some(foreign)) { again(); return; }
+    }
+  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+  // an app popover opening (showPopover) changes no attribute: its toggle event does not bubble, so listen while it is captured
+  document.addEventListener('toggle', (e) => { const t = e.target; if (t instanceof HTMLElement && !t.closest(TOP_ORDER) && (e as Event & { newState?: string }).newState === 'open') again(); }, true);
+}
+
 export function createFeedback(o: FeedbackOptions) {
   const key = o.storageKey ?? 'turbo.feedbackDraft';
   const page = o.page ?? (() => location.pathname + location.search);
@@ -55,7 +90,7 @@ export function createFeedback(o: FeedbackOptions) {
 
   function load(): Session { try { const s = JSON.parse(localStorage.getItem(key) ?? ''); if (s && s.app === o.app && Array.isArray(s.marks)) return s; } catch { /* none */ } return emptySession(o.app); }
   const save = () => { try { localStorage.setItem(key, JSON.stringify(session)); } catch { /* full */ } };
-  const toast = (t: string) => { const d = document.createElement('div'); d.className = 'fb-toast'; d.textContent = t; document.body.append(d); setTimeout(() => d.remove(), 3500); };
+  const toast = (t: string) => { const d = document.createElement('div'); d.className = 'fb-toast'; d.textContent = t; lift(d); setTimeout(() => d.remove(), 3500); };
   const count = () => session.marks.length;
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; }
@@ -93,7 +128,7 @@ export function createFeedback(o: FeedbackOptions) {
       n++;
       if (m.kind === 'pin' || m.kind === 'element') {
         const p = el('div', 'fb-pin', String(n)); p.style.left = `${m.x}px`; p.style.top = `${m.y}px`; p.title = m.note ?? '';
-        p.onclick = () => editNote(m, p); document.body.append(p); pins.set(m, p);
+        p.onclick = () => editNote(m, p); lift(p); pins.set(m, p);
       }
     }
   }
@@ -105,14 +140,14 @@ export function createFeedback(o: FeedbackOptions) {
     const r = anchor.getBoundingClientRect(); box.style.left = `${Math.min(r.left, innerWidth - 256)}px`; box.style.top = `${Math.min(r.bottom + 8, innerHeight - 160)}px`;
     ok.onclick = () => { m.note = ta.value; save(); box.remove(); redraw(); };
     del.onclick = () => { session.marks = session.marks.filter((x) => x !== m); save(); box.remove(); redraw(); };
-    document.body.append(box); ta.focus();
+    lift(box); ta.focus();
   }
 
   function stopOverlay() { overlay?.remove(); overlay = null; stopElement?.(); stopElement = null; mode = null; renderBar(); }
 
   function startElement() {
     stopOverlay(); mode = 'element';
-    const hl = el('div', 'fb-hl'); document.body.append(hl);
+    const hl = el('div', 'fb-hl'); lift(hl);
     let target: Element | null = null;
     const isOurs = (t: Element | null) => !t || !!t.closest('.fb-bar, .fb-note, .fb-pin, .fb-hl');
     const pick = (x: number, y: number) => { const t = document.elementFromPoint(x, y); return isOurs(t) ? null : t; };
@@ -146,7 +181,7 @@ export function createFeedback(o: FeedbackOptions) {
 
   function startOverlay(m: 'pen' | 'pin') {
     stopOverlay(); mode = m;
-    const c = el('canvas', 'fb-ov'); c.width = innerWidth; c.height = innerHeight; document.body.append(c); overlay = c;
+    const c = el('canvas', 'fb-ov'); c.width = innerWidth; c.height = innerHeight; lift(c); overlay = c; document.querySelectorAll<HTMLElement>('.fb-bar,.fb-note').forEach(raise);
     const ctx = c.getContext('2d')!; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#e5484d';
     let cur: [number, number][] | null = null;
     c.onpointerdown = (e) => {
@@ -236,7 +271,7 @@ export function createFeedback(o: FeedbackOptions) {
     const grip = el('span', 'fb-grip', '⠿'); grip.title = 'Drag to move the toolbar'; bar.append(grip);
     const b = (label: string, on: boolean, fn: () => void, title?: string) => { const x = el('button', '', label); x.dataset.on = String(on); x.onclick = fn; if (title) x.title = title; bar!.append(x); };
     const extras = o.extra?.() ?? [];
-    if (o.settings().draw === false) { for (const x of extras) b(x.label, x.on, x.onClick, x.title); return; }
+    if (o.settings().draw === false) { for (const x of extras) b(x.label, x.on, x.onClick, x.title); if (bar.style.left) place(bar.offsetLeft, bar.offsetTop); return; }
     b('Draw', mode === 'pen', () => (mode === 'pen' ? stopOverlay() : startOverlay('pen')));
     b('Note', mode === 'pin', () => (mode === 'pin' ? stopOverlay() : startOverlay('pin')));
     b('Select', mode === 'element', () => (mode === 'element' ? stopOverlay() : startElement()));
@@ -245,16 +280,18 @@ export function createFeedback(o: FeedbackOptions) {
     b('Send', false, () => void send());
     b('Discard', false, () => { if (!count() || confirm('Throw away this feedback draft?')) { stopOverlay(); session = emptySession(o.app); save(); redraw(); } });
     for (const x of extras) b(x.label, x.on, x.onClick, x.title);
+    if (bar.style.left) place(bar.offsetLeft, bar.offsetTop);
   }
 
   // pressing the toolbar must not count as a press outside the page's own menus and popovers (they listen on the window and would close before you can pick them): by then the toolbar's own handlers have run, so the press stops at the document
   document.addEventListener('mousedown', (e) => { if ((e.target as Element | null)?.closest?.('.fb-bar, .fb-note, .fb-pin')) e.stopPropagation(); });
 
   function refresh() {
+    let created = false;
     const on = o.settings().enabled;
     if (on && !bar) {
       const st = el('style', ''); st.id = 'fb-style'; st.textContent = css; document.head.append(st);
-      bar = el('div', 'fb-bar'); document.body.append(bar); restoreBarPlace();
+      bar = el('div', 'fb-bar'); lift(bar); created = true; keepOnTop();
       // the grip is redrawn with the buttons, so the drag lives on the bar itself
       bar.onpointerdown = (e) => {
         if (!(e.target as Element).closest(".fb-grip")) return; e.preventDefault();
@@ -262,11 +299,14 @@ export function createFeedback(o: FeedbackOptions) {
         bar!.onpointermove = (m) => place(m.clientX - dx, m.clientY - dy);
         bar!.onpointerup = () => { bar!.onpointermove = null; bar!.onpointerup = null; try { localStorage.setItem('feedback.bar', JSON.stringify({ x: bar!.offsetLeft, y: bar!.offsetTop })); } catch { /* not saved */ } };
       };
-      view = el('canvas', 'fb-view'); document.body.append(view); sizeView(); drawPins();
+      view = el('canvas', 'fb-view'); lift(view); raise(bar); sizeView(); drawPins();
     }
     if (on && o.settings().draw === false && mode) stopOverlay();
     if (!on && bar) { stopOverlay(); bar.remove(); bar = null; view?.remove(); view = null; pins.forEach((e) => e.remove()); pins.clear(); document.getElementById('fb-style')?.remove(); }
     renderBar();
+    // the saved place is applied once the buttons are in, so the whole bar is kept inside the window (an empty bar measured
+    // a few pixels wide, so a bar saved near the right edge used to end up almost entirely off the screen)
+    if (created) restoreBarPlace();
   }
   const onNav = () => { if (bar) { drawPins(); paintView(); } };
   if (typeof window !== 'undefined') { window.addEventListener('popstate', onNav); window.addEventListener('resize', () => { sizeView(); if (bar && bar.style.left) place(bar.offsetLeft, bar.offsetTop); }); window.addEventListener('hashchange', onNav); }
