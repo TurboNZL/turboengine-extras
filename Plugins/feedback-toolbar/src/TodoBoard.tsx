@@ -153,8 +153,8 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       {msg && <p className="tfb-small tfb-muted" role="status" aria-live="polite">{msg}</p>}
       {busy === 'load' && !sessions && <p className="tfb-small tfb-muted">Reading the notes…</p>}
       {sessions && allNotes.length > 0 && <div className="tfb-progress" role="status">
-        <span><b>{total.pctDone}%</b> done</span><span className="tfb-bar"><i style={{ width: `${total.pctDone}%` }} /></span>
-        <span><b>{total.pctVerified}%</b> verified by you</span><span className="tfb-bar"><i data-v="" style={{ width: `${total.pctVerified}%` }} /></span>
+        <span><b>{total.pctDone}%</b>{' '}done</span><span className="tfb-bar"><i style={{ width: `${total.pctDone}%` }} /></span>
+        <span><b>{total.pctVerified}%</b>{' '}verified by you</span><span className="tfb-bar"><i data-v="" style={{ width: `${total.pctVerified}%` }} /></span>
         <span className="tfb-small tfb-muted">{total.done} of {total.relevant} done, {total.verified} verified{allNotes.length > total.relevant ? `, ${allNotes.length - total.relevant} irrelevant` : ''}</span>
       </div>}
       {sessions && !items.length && <p className="tfb-small tfb-muted">No notes match.</p>}

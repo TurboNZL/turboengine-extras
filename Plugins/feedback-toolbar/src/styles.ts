@@ -44,7 +44,8 @@ const css = `
 .tfb-split{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:hsl(var(--accent));box-shadow:0 0 0 1px rgba(0,0,0,.35);pointer-events:none}
 .tfb-tag{position:absolute;top:6px;padding:.1rem .45rem;border-radius:6px;font-size:.7rem;background:rgba(0,0,0,.65);color:#fff;pointer-events:none}
 .tfb-range{width:100%}
-.tfb-progress{display:grid;grid-template-columns:auto minmax(4rem,1fr);gap:.35rem .75rem;align-items:center;font-size:.85rem}
+.tfb-progress{display:grid;grid-template-columns:auto minmax(4rem,1fr);gap:.5rem .9rem;align-items:center;font-size:.85rem;line-height:1.4;margin:.6rem 0 .9rem;padding:.7rem .9rem;border-radius:.75rem;background:color-mix(in srgb,currentColor 6%,transparent)}
+.tfb-progress>span{white-space:nowrap}
 .tfb-progress>.tfb-small{grid-column:1/-1}
 .tfb-bar{display:block;height:.5rem;border-radius:999px;background:hsl(var(--line));overflow:hidden}
 .tfb-bar>i{display:block;height:100%;background:hsl(var(--accent));border-radius:inherit}

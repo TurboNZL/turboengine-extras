@@ -20,7 +20,7 @@ import { RecordingsPanel, recordingsChanged } from './Recordings.tsx';
 import { TodoBoard } from './TodoBoard.tsx';
 import { useSettings } from './useSettings.ts';
 
-export const VERSION = '2.2.0';
+export const VERSION = '2.3.0';
 
 let fb: ReturnType<typeof createFeedback> | null = null;
 let running = false;

@@ -102,6 +102,12 @@ export function createFeedback(o: FeedbackOptions) {
     return `${target.tagName.toLowerCase()}${id}${cls}`;
   }
 
+  /** The page's main scroller (the app's <main> when it scrolls, else the document). Marks keep its offsets so they move with the page. */
+  const scroller = (): Element => { const m = document.querySelector('main'); return m && m.scrollHeight > m.clientHeight + 1 ? m : (document.scrollingElement ?? document.documentElement); };
+  const scrollNow = () => { const s = scroller(); return { sx: s.scrollLeft, sy: s.scrollTop }; };
+  /** How far a mark has to move to stay on what it was drawn on. */
+  const shift = (m: Mark) => { const n = scrollNow(); return { dx: (m.sx ?? n.sx) - n.sx, dy: (m.sy ?? n.sy) - n.sy }; };
+  let hideMarks = false;
   /** The persistent layer: saved pen strokes and element outlines of this page. */
   function sizeView() { if (!view) return; view.width = innerWidth; view.height = innerHeight; paintView(); }
   function paintView() {
@@ -111,10 +117,12 @@ export function createFeedback(o: FeedbackOptions) {
   }
   function paintMarks(ctx: CanvasRenderingContext2D) {
     ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#e5484d';
+    if (hideMarks) return;
     for (const m of session.marks) {
       if (m.page !== page()) continue;
-      if (m.kind === 'pen' && m.points) { ctx.beginPath(); m.points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); }
-      if (m.kind === 'element' && m.rect) { ctx.save(); ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(m.rect[0], m.rect[1], m.rect[2], m.rect[3]); ctx.restore(); }
+      const { dx, dy } = shift(m);
+      if (m.kind === 'pen' && m.points) { ctx.beginPath(); m.points.forEach(([x, y], i) => (i ? ctx.lineTo(x + dx, y + dy) : ctx.moveTo(x + dx, y + dy))); ctx.stroke(); }
+      if (m.kind === 'element' && m.rect) { ctx.save(); ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(m.rect[0] + dx, m.rect[1] + dy, m.rect[2], m.rect[3]); ctx.restore(); }
     }
   }
   /** Everything that shows the marks: pins, strokes, outlines and the bar's count. */
@@ -127,7 +135,8 @@ export function createFeedback(o: FeedbackOptions) {
       if (m.page !== page()) continue;
       n++;
       if (m.kind === 'pin' || m.kind === 'element') {
-        const p = el('div', 'fb-pin', String(n)); p.style.left = `${m.x}px`; p.style.top = `${m.y}px`; p.title = m.note ?? '';
+        const { dx, dy } = shift(m);
+        const p = el('div', 'fb-pin', String(n)); p.style.left = `${m.x! + dx}px`; p.style.top = `${m.y! + dy}px`; p.title = m.note ?? ''; if (hideMarks) p.style.display = 'none';
         p.onclick = () => editNote(m, p); lift(p); pins.set(m, p);
       }
     }
@@ -163,7 +172,7 @@ export function createFeedback(o: FeedbackOptions) {
       e.preventDefault(); e.stopPropagation();
       const t = pick(e.clientX, e.clientY) ?? target; if (!t) return;
       const r = t.getBoundingClientRect();
-      const mark: Mark = { kind: 'element', page: page(), x: Math.max(11, r.left), y: Math.max(11, r.top), rect: [r.left, r.top, r.width, r.height], note: '', element: describe(t) };
+      const mark: Mark = { kind: 'element', page: page(), x: Math.max(11, r.left), y: Math.max(11, r.top), rect: [r.left, r.top, r.width, r.height], note: '', element: describe(t), ...scrollNow() };
       session.marks.push(mark); save(); stopOverlay(); redraw(); marked();
       const p = pins.get(mark); if (p) editNote(mark, p);
     };
@@ -188,7 +197,7 @@ export function createFeedback(o: FeedbackOptions) {
       if (m === 'pin') {
         c.style.pointerEvents = 'none';
         const under = document.elementFromPoint(e.clientX, e.clientY); c.style.pointerEvents = '';
-        const mark: Mark = { kind: 'pin', page: page(), x: e.clientX, y: e.clientY, note: '', element: describe(under) };
+        const mark: Mark = { kind: 'pin', page: page(), x: e.clientX, y: e.clientY, note: '', element: describe(under), ...scrollNow() };
         session.marks.push(mark); save(); stopOverlay(); redraw(); marked();
         const p = pins.get(mark); if (p) editNote(mark, p);
         return;
@@ -198,7 +207,7 @@ export function createFeedback(o: FeedbackOptions) {
     c.onpointermove = (e) => { if (!cur) return; cur.push([e.clientX, e.clientY]); ctx.lineTo(e.clientX, e.clientY); ctx.stroke(); };
     c.onpointerup = () => {
       // The stroke joins the saved marks and is drawn by the persistent layer; the input canvas is wiped so Undo/Discard show at once.
-      if (cur && cur.length > 1) { session.marks.push({ kind: 'pen', page: page(), points: cur.filter((_, i) => i % 2 === 0 || i === cur!.length - 1) }); save(); ctx.clearRect(0, 0, c.width, c.height); redraw(); marked(); }
+      if (cur && cur.length > 1) { session.marks.push({ kind: 'pen', page: page(), points: cur.filter((_, i) => i % 2 === 0 || i === cur!.length - 1), ...scrollNow() }); save(); ctx.clearRect(0, 0, c.width, c.height); redraw(); marked(); }
       cur = null;
     };
     renderBar();
@@ -276,6 +285,7 @@ export function createFeedback(o: FeedbackOptions) {
     b('Note', mode === 'pin', () => (mode === 'pin' ? stopOverlay() : startOverlay('pin')));
     b('Select', mode === 'element', () => (mode === 'element' ? stopOverlay() : startElement()));
     b('Undo', false, () => { const i = session.marks.map((m) => m.page).lastIndexOf(page()); if (i < 0) return; session.marks.splice(i, 1); save(); redraw(); });
+    b(hideMarks ? 'Show marks' : 'Hide marks', hideMarks, () => { hideMarks = !hideMarks; drawPins(); paintView(); renderBar(); }, 'Hide the pins, strokes and outlines for a moment to see the page under them (they stay in the draft)');
     bar.append(el('span', 'fb-count', `${count()} mark${count() === 1 ? '' : 's'}`));
     b('Send', false, () => void send());
     b('Discard', false, () => { if (!count() || confirm('Throw away this feedback draft?')) { stopOverlay(); session = emptySession(o.app); save(); redraw(); } });
@@ -309,6 +319,9 @@ export function createFeedback(o: FeedbackOptions) {
     if (created) restoreBarPlace();
   }
   const onNav = () => { if (bar) { drawPins(); paintView(); } };
+  // marks move with the page as it scrolls (any scroller; one redraw per frame)
+  let scrollQueued = false;
+  if (typeof document !== 'undefined') document.addEventListener('scroll', () => { if (!bar || scrollQueued) return; scrollQueued = true; requestAnimationFrame(() => { scrollQueued = false; drawPins(); paintView(); }); }, { capture: true, passive: true });
   if (typeof window !== 'undefined') { window.addEventListener('popstate', onNav); window.addEventListener('resize', () => { sizeView(); if (bar && bar.style.left) place(bar.offsetLeft, bar.offsetTop); }); window.addEventListener('hashchange', onNav); }
   return { refresh, send, session: () => session, pageChanged: onNav, redrawBar: renderBar };
 }
