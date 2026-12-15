@@ -19,7 +19,7 @@ export interface FeedbackSettings {
   token: string;
 }
 /** A button an app or plugin adds to the toolbar (after the drawing tools). */
-export interface ToolbarButton { label: string; title?: string; on: boolean; onClick: () => void }
+export interface ToolbarButton { label: string; title?: string; on: boolean; onClick: () => void; /** SVG path data (24x24, stroked) for the icon-only bar on a narrow screen; without one the label shows there too. */ icon?: string[] }
 export interface FeedbackOptions {
   app: string;
   settings: () => FeedbackSettings;
@@ -31,12 +31,14 @@ export interface FeedbackOptions {
   storageKey?: string;
   /** Extra buttons, read every time the toolbar is drawn (call `redrawBar()` when they change). */
   extra?: () => ToolbarButton[];
+  /** Discard pressed with nothing to discard: the person is done with the toolbar (the app turns it off). */
+  onClose?: () => void;
 }
 
 const css = `
 :where(.fb-bar,.fb-pin,.fb-note,.fb-view,.fb-ov,.fb-hl,.fb-toast)[popover]{inset:auto;margin:0;border:0;padding:0;overflow:visible;color:inherit;background:transparent;width:auto;height:auto;max-width:none;max-height:none}
 .fb-bar{position:fixed;z-index:2147483000;right:12px;bottom:84px;display:flex;gap:4px;padding:6px;border-radius:14px;background:rgba(20,20,26,.92);color:#fff;font:13px system-ui;box-shadow:0 6px 24px rgba(0,0,0,.45);align-items:center}
-.fb-bar button{all:unset;cursor:pointer;padding:6px 10px;border-radius:9px}.fb-bar button:hover,.fb-bar button[data-on=true]{background:rgba(255,255,255,.18)}
+.fb-bar button{all:unset;cursor:pointer;padding:6px 10px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;gap:6px}.fb-bar .fb-ico{display:none;flex:none}.fb-bar button:hover,.fb-bar button[data-on=true]{background:rgba(255,255,255,.18)}
 .fb-bar{user-select:none}.fb-bar .fb-grip{cursor:grab;padding:6px 4px;opacity:.6;touch-action:none;user-select:none}.fb-bar .fb-grip:active{cursor:grabbing}.fb-bar .fb-count{opacity:.7;padding:0 6px}.fb-ov{position:fixed;inset:0;z-index:2147482990;cursor:crosshair;touch-action:none}
 .fb-pin{position:fixed;z-index:2147482995;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:#e5484d;color:#fff;font:700 12px/22px system-ui;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:pointer}
 .fb-note{position:fixed;z-index:2147483001;width:240px;padding:8px;border-radius:12px;background:#1b1b22;color:#fff;box-shadow:0 8px 28px rgba(0,0,0,.5);font:13px system-ui}
@@ -44,7 +46,29 @@ const css = `
 .fb-note button{all:unset;cursor:pointer;padding:5px 10px;border-radius:8px;background:rgba(255,255,255,.15);margin:6px 6px 0 0}
 .fb-view{position:fixed;inset:0;z-index:2147482980;pointer-events:none}
 .fb-hl{position:fixed;z-index:2147482992;pointer-events:none;border:2px solid #4da3ff;background:rgba(77,163,255,.18);border-radius:4px;transition:all .06s}
-.fb-toast{position:fixed;z-index:2147483002;left:50%;bottom:24px;transform:translateX(-50%);padding:8px 14px;border-radius:10px;background:#1b1b22;color:#fff;font:13px system-ui}`;
+.fb-toast{position:fixed;z-index:2147483002;left:50%;bottom:24px;transform:translateX(-50%);padding:8px 14px;border-radius:10px;background:#1b1b22;color:#fff;font:13px system-ui}
+@media (max-width:700px){.fb-bar{flex-direction:column;right:8px;gap:2px;padding:4px;border-radius:12px}.fb-bar button{padding:8px;width:22px;height:22px}.fb-bar button[data-ico] .fb-lbl{display:none}.fb-bar .fb-ico{display:block}.fb-bar .fb-grip{padding:2px 0;text-align:center}.fb-bar .fb-count{padding:2px 0;text-align:center;font-size:12px}.fb-bar .fb-count .fb-lbl{display:none}}`;
+
+/** Line icons for the narrow, icons-only bar (paths from Lucide, ISC licence). */
+const ICONS: Record<string, string[]> = {
+  draw: ['M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z', 'm15 5 4 4'],
+  note: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', 'M12 7v6', 'M9 10h6'],
+  select: ['M14 4.1 12 6', 'm5.1 8-2.9-.8', 'm6 12-1.9 2', 'M7.2 2.2 8 5.1', 'M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z'],
+  undo: ['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11'],
+  hide: ['M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49', 'M14.084 14.158a3 3 0 0 1-4.242-4.242', 'M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143', 'm2 2 20 20'],
+  show: ['M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0', 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6'],
+  send: ['M14.54 21.69a.5.5 0 0 0 .94-.03l6.5-19a.5.5 0 0 0-.64-.64l-19 6.5a.5.5 0 0 0-.03.94l7.93 3.18a2 2 0 0 1 1.11 1.11z', 'm21.85 2.15-10.94 10.93'],
+  discard: ['M3 6h18', 'M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6', 'M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'],
+};
+function icon(paths: string[]): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  for (const [k, v] of Object.entries({ class: 'fb-ico', width: '20', height: '20', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  for (const d of paths) { const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); svg.append(p); }
+  return svg;
+}
+/** Phones and tablets: no hover, so Select outlines on the first tap and marks on the second. */
+const touchFirst = () => typeof matchMedia === 'function' && matchMedia('(hover: none)').matches;
 
 /**
  * Everything the toolbar draws goes in the browser's top layer (as a manual popover), which sits above every z-index and every
@@ -160,22 +184,42 @@ export function createFeedback(o: FeedbackOptions) {
     let target: Element | null = null;
     const isOurs = (t: Element | null) => !t || !!t.closest('.fb-bar, .fb-note, .fb-pin, .fb-hl');
     const pick = (x: number, y: number) => { const t = document.elementFromPoint(x, y); return isOurs(t) ? null : t; };
-    const move = (e: PointerEvent) => {
-      target = pick(e.clientX, e.clientY);
-      if (!target) { hl.style.display = 'none'; return; }
-      const r = target.getBoundingClientRect(); hl.style.display = 'block';
+    const outline = (t: Element | null) => {
+      target = t;
+      if (!t) { hl.style.display = 'none'; return; }
+      const r = t.getBoundingClientRect(); hl.style.display = 'block';
       hl.style.left = `${r.left}px`; hl.style.top = `${r.top}px`; hl.style.width = `${r.width}px`; hl.style.height = `${r.height}px`;
     };
-    const swallow = (e: Event) => { if (!isOurs(e.target as Element)) { e.preventDefault(); e.stopPropagation(); } };
+    hl.style.display = 'none';
+    // a finger has no hover: moving it scrolls the page as usual, a tap outlines, a second tap on the outlined part marks it.
+    // This runs on pointerup, not click, so a page that cancels or eats taps on its own controls cannot stop it.
+    const move = (e: PointerEvent) => { if (e.pointerType === 'mouse') outline(pick(e.clientX, e.clientY)); };
+    let down: { x: number; y: number } | null = null, tappedAt = 0;
+    const swallow = (e: Event) => {
+      const pe = e as PointerEvent;
+      if (e.type === 'pointerdown' && pe.pointerType && pe.pointerType !== 'mouse') down = isOurs(e.target as Element) ? null : { x: pe.clientX, y: pe.clientY };
+      if (isOurs(e.target as Element)) return;
+      e.preventDefault(); e.stopPropagation();
+      if (e.type !== 'pointerup' || !pe.pointerType || pe.pointerType === 'mouse' || !down) return;
+      const moved = Math.hypot(pe.clientX - down.x, pe.clientY - down.y) > 12; down = null;
+      if (moved) return; // a scroll
+      tappedAt = performance.now();
+      const t = pick(pe.clientX, pe.clientY); if (!t) return;
+      if (t === target && hl.style.display !== 'none') choose(t); else outline(t);
+    };
     const click = (e: MouseEvent) => {
       if (isOurs(e.target as Element)) return;
       e.preventDefault(); e.stopPropagation();
-      const t = pick(e.clientX, e.clientY) ?? target; if (!t) return;
+      if (performance.now() - tappedAt < 800) return; // the tap was handled on pointerup
+      const t = pick(e.clientX, e.clientY) ?? target; if (t) choose(t);
+    };
+    const choose = (t: Element) => {
       const r = t.getBoundingClientRect();
       const mark: Mark = { kind: 'element', page: page(), x: Math.max(11, r.left), y: Math.max(11, r.top), rect: [r.left, r.top, r.width, r.height], note: '', element: describe(t), ...scrollNow() };
       session.marks.push(mark); save(); stopOverlay(); redraw(); marked();
       const p = pins.get(mark); if (p) editNote(mark, p);
     };
+    if (touchFirst()) toast('Tap a part of the page to outline it, then tap it again to mark it.');
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') stopOverlay(); };
     document.addEventListener('pointermove', move, true);
     for (const t of ['pointerdown', 'pointerup', 'mousedown', 'mouseup']) document.addEventListener(t, swallow, true);
@@ -278,18 +322,22 @@ export function createFeedback(o: FeedbackOptions) {
     if (!bar) return;
     bar.textContent = '';
     const grip = el('span', 'fb-grip', '⠿'); grip.title = 'Drag to move the toolbar'; bar.append(grip);
-    const b = (label: string, on: boolean, fn: () => void, title?: string) => { const x = el('button', '', label); x.dataset.on = String(on); x.onclick = fn; if (title) x.title = title; bar!.append(x); };
+    const b = (label: string, on: boolean, fn: () => void, title?: string, ico?: string[]) => {
+      const x = el('button', ''); x.dataset.on = String(on); x.onclick = fn; x.title = title ?? label; x.setAttribute('aria-label', label);
+      if (ico) { x.dataset.ico = ''; x.append(icon(ico)); }
+      x.append(el('span', 'fb-lbl', label)); bar!.append(x);
+    };
     const extras = o.extra?.() ?? [];
-    if (o.settings().draw === false) { for (const x of extras) b(x.label, x.on, x.onClick, x.title); if (bar.style.left) place(bar.offsetLeft, bar.offsetTop); return; }
-    b('Draw', mode === 'pen', () => (mode === 'pen' ? stopOverlay() : startOverlay('pen')));
-    b('Note', mode === 'pin', () => (mode === 'pin' ? stopOverlay() : startOverlay('pin')));
-    b('Select', mode === 'element', () => (mode === 'element' ? stopOverlay() : startElement()));
-    b('Undo', false, () => { const i = session.marks.map((m) => m.page).lastIndexOf(page()); if (i < 0) return; session.marks.splice(i, 1); save(); redraw(); });
-    b(hideMarks ? 'Show marks' : 'Hide marks', hideMarks, () => { hideMarks = !hideMarks; drawPins(); paintView(); renderBar(); }, 'Hide the pins, strokes and outlines for a moment to see the page under them (they stay in the draft)');
-    bar.append(el('span', 'fb-count', `${count()} mark${count() === 1 ? '' : 's'}`));
-    b('Send', false, () => void send());
-    b('Discard', false, () => { if (!count() || confirm('Throw away this feedback draft?')) { stopOverlay(); session = emptySession(o.app); save(); redraw(); } });
-    for (const x of extras) b(x.label, x.on, x.onClick, x.title);
+    if (o.settings().draw === false) { for (const x of extras) b(x.label, x.on, x.onClick, x.title, x.icon); if (bar.style.left) place(bar.offsetLeft, bar.offsetTop); return; }
+    b('Draw', mode === 'pen', () => (mode === 'pen' ? stopOverlay() : startOverlay('pen')), undefined, ICONS.draw);
+    b('Note', mode === 'pin', () => (mode === 'pin' ? stopOverlay() : startOverlay('pin')), undefined, ICONS.note);
+    b('Select', mode === 'element', () => (mode === 'element' ? stopOverlay() : startElement()), touchFirst() ? 'Select: tap a part of the page to outline it, tap it again to mark it' : undefined, ICONS.select);
+    b('Undo', false, () => { const i = session.marks.map((m) => m.page).lastIndexOf(page()); if (i < 0) return; session.marks.splice(i, 1); save(); redraw(); }, undefined, ICONS.undo);
+    b(hideMarks ? 'Show marks' : 'Hide marks', hideMarks, () => { hideMarks = !hideMarks; drawPins(); paintView(); renderBar(); }, 'Hide the pins, strokes and outlines for a moment to see the page under them (they stay in the draft)', hideMarks ? ICONS.show : ICONS.hide);
+    const cnt = el('span', 'fb-count', String(count())); cnt.append(el('span', 'fb-lbl', ` mark${count() === 1 ? '' : 's'}`)); cnt.title = `${count()} mark${count() === 1 ? '' : 's'}`; bar.append(cnt);
+    b('Send', false, () => void send(), undefined, ICONS.send);
+    b('Discard', false, () => { if (!count()) { stopOverlay(); o.onClose?.(); return; } if (confirm('Throw away this feedback draft?')) { stopOverlay(); session = emptySession(o.app); save(); redraw(); } }, count() ? undefined : 'Nothing to discard: close the toolbar', ICONS.discard);
+    for (const x of extras) b(x.label, x.on, x.onClick, x.title, x.icon);
     if (bar.style.left) place(bar.offsetLeft, bar.offsetTop);
   }
 

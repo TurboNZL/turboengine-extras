@@ -20,7 +20,7 @@ import { RecordingsPanel, recordingsChanged } from './Recordings.tsx';
 import { TodoBoard } from './TodoBoard.tsx';
 import { useSettings } from './useSettings.ts';
 
-export const VERSION = '2.3.0';
+export const VERSION = '2.4.0';
 
 let fb: ReturnType<typeof createFeedback> | null = null;
 let running = false;
@@ -64,7 +64,9 @@ function activate(ctx: PluginContext) {
       settings: () => { const s = readSettings(); return { enabled: running && (s.on || s.rec), draw: s.on, repo: s.repo, token: s.token }; },
       context: () => h.app.appearance(),
       capture: (el) => toPng(el, { pixelRatio: 1, cacheBust: false }),
-      extra: () => (readSettings().rec || rec.recording() ? [{ label: recordLabel(), on: rec.recording(), onClick: () => void toggleRecording(), title: rec.recording() ? 'Stop and send the recording' : 'Record what the page does (as the recording recipe asks) while you reproduce a problem' }] : []),
+      extra: () => (readSettings().rec || rec.recording() ? [{ label: recordLabel(), on: rec.recording(), onClick: () => void toggleRecording(), title: rec.recording() ? 'Stop and send the recording' : 'Record what the page does (as the recording recipe asks) while you reproduce a problem', icon: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18', 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6'] }] : []),
+      // Discard with nothing to discard turns the toolbar off (a recording that is running keeps its button)
+      onClose: () => writeSettings(rec.recording() ? { on: false } : { on: false, rec: false }),
     });
     fb = f;
     onSettings(() => { f.refresh(); });
