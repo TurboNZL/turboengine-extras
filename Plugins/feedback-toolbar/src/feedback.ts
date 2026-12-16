@@ -67,6 +67,18 @@ function icon(paths: string[]): SVGSVGElement {
   for (const d of paths) { const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); svg.append(p); }
   return svg;
 }
+/** The element under a point, looking inside open shadow roots: `document.elementFromPoint` stops at a shadow host, so an app whose screens live in
+ *  shadow roots would only ever offer the whole screen. */
+function deepAt(x: number, y: number): Element | null {
+  let t = document.elementFromPoint(x, y);
+  for (let i = 0; i < 20 && t?.shadowRoot; i++) {
+    const inner = t.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === t) break;
+    t = inner;
+  }
+  return t;
+}
+
 /** Phones and tablets: no hover, so Select outlines on the first tap and marks on the second. */
 const touchFirst = () => typeof matchMedia === 'function' && matchMedia('(hover: none)').matches;
 
@@ -120,10 +132,16 @@ export function createFeedback(o: FeedbackOptions) {
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; }
 
   function describe(target: Element | null): string | undefined {
-    if (!target || !(target instanceof HTMLElement)) return undefined;
-    const id = target.id ? `#${target.id}` : '';
-    const cls = typeof target.className === 'string' ? target.className.split(/\s+/).filter(Boolean).slice(0, 2).map((c) => `.${c}`).join('') : '';
-    return `${target.tagName.toLowerCase()}${id}${cls}`;
+    // nodeType, not instanceof: in a browser extension's isolated world `instanceof HTMLElement` can be false for the page's elements
+    if (!target || target.nodeType !== 1) return undefined;
+    const one = (t: Element) => {
+      const id = t.id ? `#${t.id}` : '';
+      const cls = typeof t.className === 'string' ? t.className.split(/\s+/).filter(Boolean).slice(0, 2).map((c) => `.${c}`).join('') : '';
+      return `${t.tagName.toLowerCase()}${id}${cls}`;
+    };
+    // inside a shadow root, name the screen (the shadow host) too
+    const root = target.getRootNode() as ShadowRoot;
+    return root && root.host ? `${one(root.host)} > ${one(target)}` : one(target);
   }
 
   /** The page's main scroller (the app's <main> when it scrolls, else the document). Marks keep its offsets so they move with the page. */
@@ -183,7 +201,7 @@ export function createFeedback(o: FeedbackOptions) {
     const hl = el('div', 'fb-hl'); lift(hl);
     let target: Element | null = null;
     const isOurs = (t: Element | null) => !t || !!t.closest('.fb-bar, .fb-note, .fb-pin, .fb-hl');
-    const pick = (x: number, y: number) => { const t = document.elementFromPoint(x, y); return isOurs(t) ? null : t; };
+    const pick = (x: number, y: number) => { const t = deepAt(x, y); return isOurs(t) ? null : t; };
     const outline = (t: Element | null) => {
       target = t;
       if (!t) { hl.style.display = 'none'; return; }
@@ -240,7 +258,7 @@ export function createFeedback(o: FeedbackOptions) {
     c.onpointerdown = (e) => {
       if (m === 'pin') {
         c.style.pointerEvents = 'none';
-        const under = document.elementFromPoint(e.clientX, e.clientY); c.style.pointerEvents = '';
+        const under = deepAt(e.clientX, e.clientY); c.style.pointerEvents = '';
         const mark: Mark = { kind: 'pin', page: page(), x: e.clientX, y: e.clientY, note: '', element: describe(under), ...scrollNow() };
         session.marks.push(mark); save(); stopOverlay(); redraw(); marked();
         const p = pins.get(mark); if (p) editNote(mark, p);
