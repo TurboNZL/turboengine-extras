@@ -6,7 +6,7 @@
  * alone when the drawing tools are off). What a recording records is set by a recipe file (recordRecipe.ts).
  */
 import * as React from 'react';
-import { toPng } from 'html-to-image';
+import { toPng, getFontEmbedCSS } from 'html-to-image';
 import { useHostReact } from './react-shim.ts';
 import { bindStorage, host, onSettings, readSettings, setHost, storage, writeSettings } from './host.ts';
 import type { PluginContext, PluginHost, TurboPlugin } from './hostTypes.ts';
@@ -52,6 +52,27 @@ async function toggleRecording() {
 
 const recordLabel = () => { const s = rec.elapsed(); return rec.recording() ? `■ Stop ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '● Record'; };
 
+/**
+ * The screenshot after a mark. html-to-image copies every element with its computed style and inlines every font file and picture as
+ * base64, which froze the page for seconds on a long list (every thumbnail fetched again, every web font of the theme re-encoded on each
+ * mark). Now: only elements that touch the window are copied (the shot is the window anyway), the toolbar's own pins and strokes are left
+ * out (they are drawn on top afterwards), and the font CSS is worked out once per look and reused.
+ */
+let fontCss: { key: string; css: Promise<string> } | null = null;
+const inView = (n: HTMLElement) => {
+  if (n.nodeType !== 1) return true;
+  if (n.classList?.length && [...n.classList].some((c) => c.startsWith('fb-'))) return false;
+  const r = n.getBoundingClientRect();
+  if (!r.width && !r.height) return true; // display: contents and the like: its children decide
+  return r.bottom >= 0 && r.right >= 0 && r.top <= innerHeight && r.left <= innerWidth;
+};
+async function capture(el: HTMLElement): Promise<string> {
+  const d = document.documentElement.dataset, key = `${d.ui}|${d.theme}|${d.glass}`;
+  if (fontCss?.key !== key) fontCss = { key, css: getFontEmbedCSS(el).catch(() => '') };
+  const opts = { pixelRatio: 1, cacheBust: false, filter: inView, imagePlaceholder: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' };
+  return toPng(el, { ...opts, fontEmbedCSS: await fontCss.css });
+}
+
 function activate(ctx: PluginContext) {
   bindStorage(ctx.storage);
   ensureStyles();
@@ -63,7 +84,7 @@ function activate(ctx: PluginContext) {
       app: h.app.name,
       settings: () => { const s = readSettings(); return { enabled: running && (s.on || s.rec), draw: s.on, repo: s.repo, token: s.token }; },
       context: () => h.app.appearance(),
-      capture: (el) => toPng(el, { pixelRatio: 1, cacheBust: false }),
+      capture,
       extra: () => (readSettings().rec || rec.recording() ? [{ label: recordLabel(), on: rec.recording(), onClick: () => void toggleRecording(), title: rec.recording() ? 'Stop and send the recording' : 'Record what the page does (as the recording recipe asks) while you reproduce a problem', icon: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18', 'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6'] }] : []),
       // Discard with nothing to discard turns the toolbar off (a recording that is running keeps its button)
       onClose: () => writeSettings(rec.recording() ? { on: false } : { on: false, rec: false }),
