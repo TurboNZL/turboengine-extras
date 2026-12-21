@@ -16,7 +16,7 @@ import {
   applyEdits, needsReassessing, OWNER_MARKS, ownerCanMark, parseNotes, progress, sessionFolders, writeNotes,
   type Note, type NoteEdit, type NotesDoc,
 } from './notesDoc.ts';
-import { FILTERS, MARK_WORDS, markKind, orderSessions, passes, type Filter, type Order } from './boardPure.ts';
+import { FILTERS, MARK_WORDS, markKind, orderSessions, passes, viewNotes, type Filter, type Order } from './boardPure.ts';
 import type { PageInfo } from './notesDoc.ts';
 
 interface SessionRef { path: string; name: string; done: boolean }
@@ -109,7 +109,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
     const list = orderSessions(which === '*' ? sessions : sessions.filter((x) => x.path === which), order);
     return list.flatMap((sess) => {
       const doc = loaded[sess.path].doc; const e = edits[sess.path] ?? {};
-      return doc.notes.map((orig): Item => {
+      return viewNotes(sess.done, doc.notes).map((orig): Item => {
         const ed = e[orig.key];
         const note: ViewNote = { ...orig, ...(ed?.owner !== undefined ? { owner: ed.owner, reopened: false } : {}), edited: !!ed, pending: ed?.add ?? [] };
         return { s: sess, note, orig, page: doc.pages.find((p) => p.page === orig.page) ?? { page: orig.page, context: '', image: null } };
@@ -121,12 +121,12 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   if (!repo || !token) return <p className="tfb-small tfb-muted">Fill in the repository and a GitHub token above (Contents: read and write on that repository) to see the notes and send your marks.</p>;
 
   const options = [{ value: '*', label: 'Every session' }, ...orderSessions(sessions ?? [], order).map((sess) => {
-    const notes = applyAll(loaded[sess.path].doc.notes, edits[sess.path]);
+    const notes = applyAll(viewNotes(sess.done, loaded[sess.path].doc.notes), edits[sess.path]);
     const p = progress(notes); const again = notes.filter(needsReassessing).length;
     return { value: sess.path, label: `${sess.name}${sess.done ? ' (done folder)' : ''} · ${p.pctDone}% done · ${p.pctVerified}% verified${again ? ` · ${again} to look at again` : ''}` };
   })];
   const shownSessions = sessions ? (which === '*' ? sessions : sessions.filter((x) => x.path === which)) : [];
-  const allNotes = shownSessions.flatMap((sess) => applyAll(loaded[sess.path].doc.notes, edits[sess.path]));
+  const allNotes = shownSessions.flatMap((sess) => applyAll(viewNotes(sess.done, loaded[sess.path].doc.notes), edits[sess.path]));
   const total = progress(allNotes);
 
   const edit = (path: string, original: Note, patch: NoteEdit) => setEdits((all) => {

@@ -55,3 +55,14 @@ describe('a note is a thread', () => {
     expect(r.refused).toEqual(['/x#1']); expect(writeNotes(r.doc)).toBe('## /x\n1. ⬜ Not yet.');
   });
 });
+
+import { viewNotes } from '../src/boardPure.ts';
+describe('done folder', () => {
+  it('counts unmarked notes as done and verified, keeps explicit verdicts', () => {
+    const mk = (owner: string) => ({ key: owner, n: 1, mark: '✅', owner, followups: [], reopened: false }) as never;
+    const v = viewNotes(true, [mk(''), mk('not done')]) as { owner: string }[];
+    expect(v.map((x) => x.owner)).toEqual(['done', 'not done']);
+    expect(viewNotes(false, [mk('')]).map((x) => (x as { owner: string }).owner)).toEqual(['']);
+    expect(progress(viewNotes(true, [mk('')]) as never).pctVerified).toBe(100);
+  });
+});
