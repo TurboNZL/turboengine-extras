@@ -13,8 +13,8 @@ export const FILTERS: { value: Filter; label: string }[] = [
   { value: 'all', label: 'Every note' },
   { value: '✅', label: '✅ Claude: done' }, { value: '🟡', label: '🟡 Claude: partly / unconfirmed' }, { value: '⬜', label: '⬜ Claude: not done' }, { value: 'none', label: 'Claude has not looked yet' },
 ];
-export const passes = (f: Filter, n: Pick<Note, 'mark' | 'owner'>) =>
-  f === 'all' ? true : f === 'open' ? n.owner !== 'done' && n.owner !== 'irrelevant' : f === 'todo' ? !finished(n) : f === 'judge' ? (n.mark === '✅' || n.mark === '🟡') && !n.owner : f === 'irrelevant' ? n.owner === 'irrelevant' : f === 'reassess' ? needsReassessing(n)
+export const passes = (f: Filter, n: Pick<Note, 'mark' | 'owner'> & { reopened?: boolean }) =>
+  f === 'all' ? true : f === 'open' ? (n.owner !== 'done' || !!n.reopened) && n.owner !== 'irrelevant' : f === 'todo' ? !finished(n) : f === 'judge' ? (n.mark === '✅' || n.mark === '🟡') && !n.owner : f === 'irrelevant' ? n.owner === 'irrelevant' : f === 'reassess' ? needsReassessing(n)
     : f === 'none' ? n.mark === '' : n.mark === f;
 
 export const MARK_WORDS: Record<Note['mark'], string> = { '✅': 'Done', '🟡': 'Partly / unconfirmed', '⬜': 'Not done', '': 'Not looked at' };

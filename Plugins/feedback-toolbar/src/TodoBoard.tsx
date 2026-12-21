@@ -27,7 +27,7 @@ interface Item { s: SessionRef; note: ViewNote; orig: Note; page: PageInfo }
 const today = () => { const d = new Date(); const p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 const STEP = 40;
 /** The notes with your unsent marks applied, so the percentages move as you mark. */
-const applyAll = (notes: Note[], e: Record<string, NoteEdit> | undefined): Note[] => notes.map((n) => (e?.[n.key]?.owner !== undefined ? { ...n, owner: e[n.key].owner! } : n));
+const applyAll = (notes: Note[], e: Record<string, NoteEdit> | undefined): Note[] => notes.map((n) => (e?.[n.key]?.owner !== undefined ? { ...n, owner: e[n.key].owner!, reopened: false } : n));
 
 export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   const { Select } = host().ui;
@@ -111,7 +111,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       const doc = loaded[sess.path].doc; const e = edits[sess.path] ?? {};
       return doc.notes.map((orig): Item => {
         const ed = e[orig.key];
-        const note: ViewNote = { ...orig, ...(ed?.owner !== undefined ? { owner: ed.owner } : {}), edited: !!ed, pending: ed?.add ?? [] };
+        const note: ViewNote = { ...orig, ...(ed?.owner !== undefined ? { owner: ed.owner, reopened: false } : {}), edited: !!ed, pending: ed?.add ?? [] };
         return { s: sess, note, orig, page: doc.pages.find((p) => p.page === orig.page) ?? { page: orig.page, context: '', image: null } };
       // a note you just changed stays in view even when it no longer matches the filter, until it is sent
       }).filter((it) => passes(filter, it.note) || it.note.edited);
@@ -132,7 +132,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   const edit = (path: string, original: Note, patch: NoteEdit) => setEdits((all) => {
     const cur: NoteEdit = { ...(all[path]?.[original.key] ?? {}), ...patch };
     // an edit that puts a note back as it is on GitHub is no edit
-    if (cur.owner === original.owner) delete cur.owner;
+    if (cur.owner === original.owner || cur.owner === undefined) { delete cur.owner; delete cur.ownerDate; }
     if (!cur.add?.length) delete cur.add;
     const forPath = { ...(all[path] ?? {}) };
     if (Object.keys(cur).length) forPath[original.key] = cur; else delete forPath[original.key];
@@ -194,6 +194,7 @@ function NoteCard({ item, showSession, open, onEdit }: { item: Item; showSession
   const canOpen = page.page.startsWith('/') && !page.page.startsWith('//');
   const can = n.mark === '✅' || n.mark === '🟡';
   const again = needsReassessing(n);
+  const pendingOwner = n.edited && n.owner !== orig.owner ? n.owner : undefined;
   const add = () => { if (!draft.trim()) return; onEdit({ add: [...n.pending, { text: draft.trim(), date: today() }] }); setDraft(''); setWriting(false); };
   return (
     <li className="tfb-page tfb-stack" data-edited={n.edited || undefined}>
@@ -206,17 +207,20 @@ function NoteCard({ item, showSession, open, onEdit }: { item: Item; showSession
       <p className="tfb-note-text">{n.text}</p>
       {n.on && <p className="tfb-small tfb-muted tfb-mono">on {n.on}</p>}
       {(n.followups.length > 0 || n.pending.length > 0) && <ul className="tfb-follow">
-        {n.followups.map((f, i) => <li key={i}><span className="tfb-small tfb-muted">{f.who === 'owner' ? 'You' : 'Claude'}{f.date ? `, ${f.date}` : ''}:</span> <span className="tfb-pre">{f.text}</span></li>)}
+        {n.followups.map((f, i) => <li key={i}><span className="tfb-small tfb-muted">{f.who === 'owner' ? 'You' : 'Claude'}{f.date ? `, ${f.date}` : ''}</span>
+          {f.mark && <span className="tfb-badge" data-k={markKind(f.mark)} style={{ marginInline: '.35rem' }}>{f.mark} {MARK_WORDS[f.mark]}</span>}
+          {f.verdict && <span className="tfb-badge" data-k={f.verdict === 'done' ? 'done' : f.verdict === 'partly' ? 'part' : ''} style={{ marginInline: '.35rem' }}>{OWNER_MARKS.find((m) => m.mark === f.verdict)?.label ?? f.verdict}</span>}
+          <span className="tfb-small tfb-muted">:</span> <span className="tfb-pre">{f.text}</span></li>)}
         {n.pending.map((f, i) => <li key={`p${i}`} data-pending=""><span className="tfb-small tfb-muted">You, {f.date} (not sent):</span> <span className="tfb-pre">{f.text}</span>
           <button className="btn btn-ghost tfb-tight" aria-label="Remove this follow-up" onClick={() => onEdit({ add: n.pending.filter((_, j) => j !== i) })}><Icon name="x" size={12} /></button></li>)}
       </ul>}
       <div className="tfb-row">
-        <span className="tfb-badge" data-k={markKind(n.mark)} title="Claude's mark. Only Claude changes it.">{n.mark ? `${n.mark} ` : ''}Claude: {MARK_WORDS[n.mark]}</span>
+        <span className="tfb-badge" data-k={markKind(n.mark)} title="Claude's latest mark. Each time Claude works on this note it adds a new one to the thread; the older ones stay.">{n.mark ? `${n.mark} ` : ''}Claude: {MARK_WORDS[n.mark]}</span>
         <div role="radiogroup" aria-label={`Your mark for note ${n.n}`} className="tfb-row" style={{ gap: '.25rem' }}>
           <span className="tfb-small tfb-muted">You:</span>
           {OWNER_MARKS.filter((m) => ownerCanMark(n.mark, m.mark)).map((m) => (
             <button key={m.mark} role="radio" aria-checked={n.owner === m.mark} data-selected={n.owner === m.mark || undefined}
-              className={`btn tfb-chip ${n.owner === m.mark ? 'btn-accent' : ''}`} onClick={() => onEdit({ owner: n.owner === m.mark ? '' : m.mark })}>{m.label}</button>))}
+              className={`btn tfb-chip ${n.owner === m.mark ? 'btn-accent' : ''}`} onClick={() => onEdit(pendingOwner === m.mark ? { owner: undefined } : { owner: m.mark, ownerDate: today() })}>{m.label}</button>))}
           {!can && <span className="tfb-small tfb-muted">{n.mark === '⬜' ? '(Claude says it is not done yet)' : '(Claude has not worked on it yet)'}</span>}
         </div>
         {again && <span className="tfb-badge" data-k="re">Claude looks at it again</span>}

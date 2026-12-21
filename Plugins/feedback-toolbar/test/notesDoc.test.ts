@@ -48,15 +48,15 @@ describe('feedback notes', () => {
       '/#4': { mark: '✅' } as never,
     });
     const out = writeNotes(doc);
-    expect(out).toContain('2. ✅ [owner: partly] Oh and second note (on input.min-w-[3.5rem].flex-1)');
-    expect(out).toContain('3. 🟡 This menu is so dumb.');
+    expect(out).toContain('2. ✅ Oh and second note (on input.min-w-[3.5rem].flex-1)\n   ↳ owner [partly]:'); // the verdict is a new event on the thread
+    expect(out).toContain('3. 🟡 [owner: not done] This menu is so dumb.'); // a verdict that was sent stays: a new one is added instead
     expect(out).toContain('1. ⬜ first\n   ↳ owner 2026-12-14: still there\n     second line'); // a follow-up goes in, the owner mark on a ⬜ note is refused
     expect(out).toContain('4. no element here');
     expect(missing).toEqual(['/gone#9']);
     expect(refused).toEqual(['/#1']);
     // "irrelevant" can go on any note
-    expect(writeNotes(applyEdits(parseNotes(SAMPLE), { '/#1': { owner: 'irrelevant' } }).doc)).toContain('1. ⬜ [owner: irrelevant] first');
-    expect(parseNotes(out).notes.map((n) => `${n.mark}|${n.owner}`)).toEqual(['|', '✅|partly', '🟡|', '|', '⬜|']);
+    expect(writeNotes(applyEdits(parseNotes(SAMPLE), { '/#1': { owner: 'irrelevant' } }).doc)).toContain('1. ⬜ first\n   ↳ owner [irrelevant]:');
+    expect(parseNotes(out).notes.map((n) => `${n.mark}|${n.owner}`)).toEqual(['|', '✅|partly', '🟡|not done', '|', '⬜|']);
   });
   it('reads follow-ups back and keeps untouched ones byte for byte', () => {
     const md = `## /a\n\n1. ✅ [owner: partly] It jumps.\nStill on two lines. (on div.x)\n   ↳ owner 2026-12-14: only when scrolled\n   ↳  claude:   fixed the offset\n       and the timer\n2. next`;

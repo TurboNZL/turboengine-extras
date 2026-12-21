@@ -29,21 +29,29 @@ What a recording records is set by a **recipe**, a JSON file a coding session ca
 
 The page lists recordings kept on this device (Send, Download, Delete, a note) and those in the feedback repository (Details, a note saved into the file, Download, Delete).
 
-## Notes and marks
+## Notes and marks: every note is a thread
 
-One card per note, newest or oldest session first, with Claude's mark (✅ done, 🟡 partly or not confirmed, ⬜ not done, none = not looked at). Your note and Claude's mark are read-only here. On a note Claude marked ✅ or 🟡 you can add **your** mark: done, partly done or not actually done; **irrelevant** can go on any note (press a mark again to take it off). Each session in the list, and the bar above the cards, shows the percentage **done** (Claude's ✅ that you have not disputed, or your done) and **verified** (your done), counting only notes that are not irrelevant. **Add a follow-up** writes more on any note. **Send marks** writes only your marks and follow-ups back.
+One card per note, newest or oldest session first. A note stays open until you mark it **done with no follow-up text**; marks are never overwritten, each one is a new step in the thread and the older ones stay (with the screenshot taken when the note was raised).
+
+- **Claude** works on a note and adds a follow-up that carries its new mark: ✅ done, 🟡 partly or not confirmed, ⬜ not done. The card shows the latest one; the thread lists them all. Claude never gets an "irrelevant" mark.
+- **You** review it against the live page and the screenshot and give a verdict: done, partly done, not actually done, or **irrelevant** (it stopped being an issue; only you can say that, and it works on any note). A verdict is another step in the thread, so you can change your mind by giving a new one. **Send marks** writes your new verdicts and follow-ups.
+- If it is not resolved, Claude adds a **new** mark after more work and the card waits for your review again. You can also **Add a follow-up** with more words at any time; text after a "done" opens the thread again.
+- Resolved = your latest verdict is done (or irrelevant) and you wrote nothing after it. The bar above the cards, and each session in the list, show **done** (Claude's ✅ that you have not disputed, or your done) and **verified** (your done), counting only notes that are not irrelevant.
 
 **Open page** opens a small window with the note at the top and the page as it is now, drawn with the look, colours, glass, layout, interface size and window size the note was made with (the app's embed mode; your own settings are not changed), with a ring where the note was left. If the app draws its own window frame, a copy of it is put on the preview so it lines up with the screenshot. If that look or those colours no longer exist, it says so and uses yours. **Screenshot** shows the picture taken when the note was made. **Compare** puts both on top of each other with a slider; the live page cannot be used while comparing. **Go there** leaves for the real page.
 
 ## In notes.md
 
 ```
-3. ✅ [owner: not done] The menu still jumps. (on button.btn)
-   ↳ owner 2026-12-14: It only jumps when the list is scrolled.
-   ↳ claude 2026-12-15: Fixed the scroll offset.
+3. ⬜ The menu still jumps. (on button.btn)
+   ↳ claude 2026-12-15 🟡: Fixed the scroll offset, not seen on a phone.
+   ↳ owner 2026-12-16 [not done]:
+   ↳ owner 2026-12-16: It still jumps when the list is scrolled.
+   ↳ claude 2026-12-17 ✅: Fixed the second cause.
+   ↳ owner 2026-12-18 [done]:
 ```
 
-The owner's mark comes right after Claude's: done, partly or not done only on ✅ or 🟡 notes, irrelevant on any note. Follow-ups are indented `↳ owner|claude YYYY-MM-DD:` lines under the note (more lines of one follow-up are indented further). The app never changes Claude's mark or the note's words, and a coding session never changes the owner's mark or follow-ups: when the owner's mark is "not done", or "partly" on a ✅, the session looks at that note again; the owner's "done" (also on a 🟡) means it is done, and "irrelevant" means leave it and updates **its own** mark; it answers a follow-up with a `↳ claude` line. `src/notesDoc.ts` reads and writes the file without changing anything else (an untouched file is written back byte for byte).
+A follow-up is an indented `↳ owner|claude YYYY-MM-DD` line; a Claude follow-up may carry a mark (`✅ 🟡 ⬜`) and an owner follow-up a verdict (`[done]`, `[partly]`, `[not done]`, `[irrelevant]`) before the colon; more lines of one follow-up are indented further. The note shows the latest Claude mark, and your latest verdict unless Claude has marked it again since (then it is waiting for your review). The head line's own mark and `[owner: done]` (older files) read as the first steps and are written back unchanged. **For the assistant:** do not start a new session of notes for your own work; reply inside the owner's notes with a `↳ claude <date> <mark>:` line, and when your latest mark differs from the owner's verdict (a "not done", or "partly" on a ✅) reassess that note, do the work and add a NEW mark; never edit or remove the owner's lines. `src/notesDoc.ts` reads and writes the file without changing anything else (an untouched file is written back byte for byte).
 
 ## Building
 

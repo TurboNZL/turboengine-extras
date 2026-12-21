@@ -14,6 +14,21 @@
  *        ↳ owner 2026-12-14: It only jumps when the list is scrolled.
  *        ↳ claude 2026-12-15: Fixed the scroll offset.
  *
+ * A note is a THREAD. Marks are never overwritten: each time the assistant works on a note it adds a follow-up that carries its new mark, and
+ * each time the owner reviews it adds one that carries the verdict:
+ *
+ *     3. ⬜ The menu still jumps. (on button.btn)
+ *        ↳ claude 2026-12-15 🟡: Fixed the scroll offset, not seen on a phone.
+ *        ↳ owner 2026-12-16 [not done]:
+ *        ↳ owner 2026-12-16: It still jumps when the list is scrolled.
+ *        ↳ claude 2026-12-17 ✅: Fixed the second cause.
+ *        ↳ owner 2026-12-18 [done]:
+ *
+ * The note shows the LATEST of each: the assistant's latest mark, and the owner's latest verdict as long as no newer assistant mark has come
+ * since (then it is waiting for a new review). A thread is finished when the owner's latest verdict is "done" (or "irrelevant", which only the
+ * owner can give) and the owner wrote no follow-up text after it. The head line's own mark and `[owner: …]` still read as the first events of
+ * the thread (older files), and are written back unchanged.
+ *
  * The note itself (its first words) is never changed by the app; the owner adds follow-ups instead.
  */
 
@@ -32,8 +47,8 @@ export const ownerCanMark = (assistant: Mark, owner: OwnerMark = 'done') => owne
  * True when the owner's mark asks the assistant to look again: "not done", or "partly" on work the assistant called done.
  * "done" (also on 🟡: the owner checked it and it is done) and "irrelevant" never do.
  */
-export const needsReassessing = (n: Pick<Note, 'mark' | 'owner'>) =>
-  n.owner === 'not done' || (n.owner === 'partly' && n.mark !== '🟡');
+export const needsReassessing = (n: Pick<Note, 'mark' | 'owner'> & { reopened?: boolean }) =>
+  n.owner === 'not done' || (n.owner === 'partly' && n.mark !== '🟡') || (n.owner === 'done' && !!n.reopened);
 
 export type Who = 'owner' | 'claude';
 export interface Followup {
@@ -41,6 +56,10 @@ export interface Followup {
   /** YYYY-MM-DD, or '' when the file did not say. */
   date: string;
   text: string;
+  /** The assistant's mark carried by this follow-up (`↳ claude 2026-12-15 🟡: …`). */
+  mark?: Mark;
+  /** The owner's verdict carried by this follow-up (`↳ owner 2026-12-16 [not done]:`). */
+  verdict?: OwnerMark;
   /** The lines as they were in the file, so an untouched follow-up is written back unchanged. */
   raw?: string[];
 }
@@ -50,10 +69,14 @@ export interface Note {
   key: string;
   page: string;
   n: number;
-  /** The assistant's mark. Read-only in the app. */
+  /** The assistant's LATEST mark (head line, or the newest follow-up that carries one). Read-only in the app. */
   mark: Mark;
-  /** The owner's mark on the assistant's work ('' = none yet). */
+  /** The owner's latest verdict ('' = none yet, or a newer assistant mark has come since and it waits for a new review). */
   owner: OwnerMark;
+  /** The owner wrote follow-up text after saying "done": the thread is open again. */
+  reopened?: boolean;
+  /** What the head line says itself, written back unchanged. */
+  head?: { mark: Mark; owner: OwnerMark };
   /** The note's words (may hold line breaks), without the mark and without the "(on …)" element. */
   text: string;
   /** The element it was left on, e.g. `button.btn.btn-ghost`. */
@@ -71,7 +94,27 @@ export interface NotesDoc { lines: Line[]; notes: Note[]; pages: PageInfo[] }
 const NOTE = /^(\d+)\.\s(.*)$/;
 const MARK = /^(✅|🟡|⬜)️?\s*/u;
 const OWNER = /^\[owner:\s*(done|partly|not done|irrelevant)\]\s*/i;
-const FOLLOW = /^\s+↳\s*(owner|claude)\b\s*(\d{4}-\d{2}-\d{2})?\s*:\s*(.*)$/i;
+const FOLLOW = /^\s+↳\s*(owner|claude)\b\s*(\d{4}-\d{2}-\d{2})?\s*(✅|🟡|⬜|\[(?:done|partly|not done|irrelevant)\])?️?\s*:\s*(.*)$/iu;
+
+function carried(who: Who, tag: string | undefined): { mark?: Mark; verdict?: OwnerMark } {
+  if (!tag) return {};
+  if (who === 'claude') return tag.startsWith('[') ? {} : { mark: tag as Mark };
+  return tag.startsWith('[') ? { verdict: tag.slice(1, -1).toLowerCase() as OwnerMark } : {};
+}
+
+/**
+ * The thread's current state: the assistant's latest mark, the owner's latest verdict (cleared by a newer assistant mark, except "irrelevant"),
+ * and whether the owner wrote text after saying done. The head line's marks are the first events.
+ */
+export function derive(head: { mark: Mark; owner: OwnerMark }, followups: Followup[]): { mark: Mark; owner: OwnerMark; reopened: boolean } {
+  let mark = head.mark, owner = head.owner, reopened = false;
+  for (const f of followups) {
+    if (f.who === 'claude' && f.mark) { mark = f.mark; if (owner !== 'irrelevant') { owner = ''; reopened = false; } }
+    else if (f.who === 'owner' && f.verdict) { owner = f.verdict; reopened = false; }
+    else if (f.who === 'owner' && f.text.trim() && owner === 'done') reopened = true;
+  }
+  return { mark, owner, reopened };
+}
 
 function splitOn(body: string): { text: string; on: string } {
   const t = body.replace(/\s+$/, '');
@@ -102,7 +145,7 @@ export function parseNotes(md: string): NotesDoc {
     while (i + 1 < src.length && src[i + 1].trim() !== '' && !NOTE.test(src[i + 1]) && !/^#/.test(src[i + 1])) {
       const next = src[++i];
       const f = FOLLOW.exec(next);
-      if (f) { followups.push({ who: f[1].toLowerCase() as Who, date: f[2] ?? '', text: f[3], raw: [next] }); continue; }
+      if (f) { followups.push({ who: f[1].toLowerCase() as Who, date: f[2] ?? '', text: f[4], ...carried(f[1].toLowerCase() as Who, f[3]), raw: [next] }); continue; }
       const last = followups[followups.length - 1];
       if (last && /^\s{4,}/.test(next)) { last.text += `\n${next.trim()}`; last.raw!.push(next); continue; }
       body += `\n${next}`;
@@ -116,7 +159,7 @@ export function parseNotes(md: string): NotesDoc {
     const { text, on } = splitOn(body);
     let key = `${page}#${m[1]}`;
     for (let k = 2; notes.some((x) => x.key === key); k++) key = `${page}#${m[1]}~${k}`;
-    const note: Note = { key, page, n: Number(m[1]), mark, owner, text, on, followups };
+    const note: Note = { key, page, n: Number(m[1]), text, on, followups, head: { mark, owner }, ...derive({ mark, owner }, followups) };
     notes.push(note); lines.push({ kind: 'note', note });
   }
   return { lines, notes, pages };
@@ -126,11 +169,12 @@ export function parseNotes(md: string): NotesDoc {
 export const followupLines = (f: Followup): string[] => {
   if (f.raw) return f.raw;
   const [first, ...rest] = f.text.trim().replace(/\r\n/g, '\n').split('\n').map((l) => l.trim()).filter((l, i) => l || i === 0);
-  return [`   ↳ ${f.who}${f.date ? ` ${f.date}` : ''}: ${first ?? ''}`, ...rest.map((l) => `     ${l}`)];
+  const tag = f.who === 'claude' ? (f.mark ? ` ${f.mark}` : '') : f.verdict ? ` [${f.verdict}]` : '';
+  return [`   ↳ ${f.who}${f.date ? ` ${f.date}` : ''}${tag}:${first ? ` ${first}` : ''}`, ...rest.map((l) => `     ${l}`)];
 };
 
 export const noteLine = (n: Note) => [
-  `${n.n}. ${n.mark ? `${n.mark} ` : ''}${n.owner ? `[owner: ${n.owner}] ` : ''}${n.text.trim()}${n.on ? ` (on ${n.on})` : ''}`,
+  `${n.n}. ${(n.head?.mark ?? n.mark) ? `${n.head?.mark ?? n.mark} ` : ''}${(n.head?.owner ?? n.owner) ? `[owner: ${n.head?.owner ?? n.owner}] ` : ''}${n.text.trim()}${n.on ? ` (on ${n.on})` : ''}`,
   ...(n.followups ?? []).flatMap(followupLines),
 ].join('\n');
 
@@ -140,7 +184,7 @@ export function writeNotes(doc: NotesDoc): string {
 }
 
 /** What the app may change on a note: the owner's mark, and new follow-ups from the owner. Never the assistant's mark or the note's words. */
-export interface NoteEdit { owner?: OwnerMark; add?: { text: string; date: string }[] }
+export interface NoteEdit { owner?: OwnerMark; /** the day the verdict was given (YYYY-MM-DD) */ ownerDate?: string; add?: { text: string; date: string }[] }
 
 /**
  * Applies edits by note key on the file as it is on GitHub now. Notes that no longer exist are reported in `missing`; an owner's
@@ -154,10 +198,15 @@ export function applyEdits(doc: NotesDoc, edits: Record<string, NoteEdit>): { do
   const changed = new Map<string, Note>();
   for (const [k, e] of Object.entries(edits)) {
     const n = byKey.get(k); if (!n) { missing.push(k); continue; }
-    let owner = n.owner;
-    if (e.owner !== undefined) { if (ownerCanMark(n.mark, e.owner)) owner = e.owner; else refused.push(k); }
+    const verdictFollowups: Followup[] = [];
+    if (e.owner && e.owner !== n.owner) {
+      // a verdict is a new event on the thread, never a replacement of an older one
+      if (ownerCanMark(n.mark, e.owner)) verdictFollowups.push({ who: 'owner', date: /^\d{4}-\d{2}-\d{2}$/.test(e.ownerDate ?? '') ? e.ownerDate! : '', text: '', verdict: e.owner });
+      else refused.push(k);
+    }
     const add = (e.add ?? []).filter((a) => a && typeof a.text === 'string' && a.text.trim()).map((a): Followup => ({ who: 'owner', date: /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : '', text: a.text.trim() }));
-    changed.set(k, { ...n, owner, followups: [...n.followups, ...add] });
+    const followups = [...n.followups, ...verdictFollowups, ...add];
+    changed.set(k, { ...n, followups, ...derive(n.head ?? { mark: n.mark, owner: n.owner }, followups) });
   }
   const lines: Line[] = doc.lines.map((l) => (l.kind === 'note' && changed.has(l.note.key) ? { kind: 'note', note: changed.get(l.note.key)! } : l));
   return { doc: { lines, notes: lines.flatMap((l) => (l.kind === 'note' ? [l.note] : [])), pages: doc.pages }, missing, refused };
@@ -174,13 +223,13 @@ export function tally(notes: Note[]): Tally {
 }
 
 /** Really finished: the owner says done (or that it no longer matters), or the assistant says ✅ and the owner has not said otherwise. */
-export const finished = (n: Pick<Note, 'mark' | 'owner'>) => n.owner === 'done' || n.owner === 'irrelevant' || (n.mark === '✅' && n.owner === '');
+export const finished = (n: Pick<Note, 'mark' | 'owner'> & { reopened?: boolean }) => (n.owner === 'done' && !n.reopened) || n.owner === 'irrelevant' || (n.mark === '✅' && n.owner === '');
 
 /** Done and verified as shares of the notes that still matter (notes marked irrelevant are left out of both). */
-export function progress(notes: Pick<Note, 'mark' | 'owner'>[]): { relevant: number; done: number; verified: number; pctDone: number; pctVerified: number } {
+export function progress(notes: (Pick<Note, 'mark' | 'owner'> & { reopened?: boolean })[]): { relevant: number; done: number; verified: number; pctDone: number; pctVerified: number } {
   const rel = notes.filter((n) => n.owner !== 'irrelevant');
   const done = rel.filter(finished).length;
-  const verified = rel.filter((n) => n.owner === 'done').length;
+  const verified = rel.filter((n) => n.owner === 'done' && !n.reopened).length;
   const pct = (x: number) => (rel.length ? Math.round((x / rel.length) * 100) : 100);
   return { relevant: rel.length, done, verified, pctDone: pct(done), pctVerified: pct(verified) };
 }
