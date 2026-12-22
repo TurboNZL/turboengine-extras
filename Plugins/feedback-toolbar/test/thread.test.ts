@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEdits, finished, needsReassessing, parseNotes, progress, writeNotes } from '../src/notesDoc.ts';
+import { applyEdits, finished, needsReassessing, parseNotes, progress, stageOf, writeNotes } from '../src/notesDoc.ts';
 
 const FILE = [
   '## /albums', '_look: liquid_', '',
@@ -26,7 +26,7 @@ describe('a note is a thread', () => {
   it('a new assistant mark sends the owner back to review', () => {
     const t = parseNotes(FILE.split('\n').slice(0, 8).join('\n')); // up to "claude ✅", before the owner's final done
     expect(t.notes[0].mark).toBe('✅'); expect(t.notes[0].owner).toBe('');
-    expect(finished(t.notes[0])).toBe(true); // the assistant says done, the owner has not said otherwise
+    expect(finished(t.notes[0])).toBe(false); expect(stageOf(t.notes[0])).toBe('waiting'); // the assistant says done: that waits for YOUR mark, it does not finish the note
     const u = parseNotes(FILE.split('\n').slice(0, 6).join('\n')); // the owner said not done
     expect(u.notes[0].owner).toBe('not done'); expect(needsReassessing(u.notes[0])).toBe(true);
   });
@@ -34,7 +34,7 @@ describe('a note is a thread', () => {
     const t = parseNotes(FILE.replace('2. ✅ Another one.', '   ↳ owner 2026-12-19: Actually the cover is wrong too.\n2. ✅ Another one.'));
     expect(t.notes[0].owner).toBe('done'); expect(t.notes[0].reopened).toBe(true);
     expect(finished(t.notes[0])).toBe(false); expect(needsReassessing(t.notes[0])).toBe(true);
-    expect(progress(t.notes).verified).toBe(0);
+    expect(progress(t.notes).finished).toBe(0);
   });
   it('old head-line marks still work and a mark-less reply changes nothing', () => {
     expect(b.mark).toBe('✅'); expect(c.mark).toBe('🟡'); expect(c.owner).toBe('partly');

@@ -16,7 +16,7 @@ import {
   applyEdits, needsReassessing, OWNER_MARKS, ownerCanMark, parseNotes, progress, sessionFolders, writeNotes,
   type Note, type NoteEdit, type NotesDoc,
 } from './notesDoc.ts';
-import { FILTERS, MARK_WORDS, markKind, orderSessions, passes, viewNotes, type Filter, type Order } from './boardPure.ts';
+import { FILTERS, MARK_WORDS, markKind, orderSessions, passes, readFilter, viewNotes, type Filter, type Order } from './boardPure.ts';
 import type { PageInfo } from './notesDoc.ts';
 
 interface SessionRef { path: string; name: string; done: boolean }
@@ -37,7 +37,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   const [sessions, setSessions] = React.useState<SessionRef[] | null>(null);
   const [loaded, setLoaded] = React.useState<Record<string, Loaded>>({});
   const [which, setWhich] = React.useState<string>(() => ctx.storage.get('session', '*'));
-  const [filter, setFilter] = React.useState<Filter>(() => { const f = ctx.storage.get<string>('filter', 'open'); return (FILTERS.some((x) => x.value === f) ? f : 'open') as Filter; });
+  const [filter, setFilter] = React.useState<Filter>(() => readFilter(ctx.storage.get<string>('filter', '')));
   const [order, setOrder] = React.useState<Order>(() => (ctx.storage.get<string>('order', 'newest') === 'oldest' ? 'oldest' : 'newest'));
   const [edits, setEditsState] = React.useState<Edits>(() => cleanOldEdits(ctx.storage.get('edits', {})));
   const [busy, setBusy] = React.useState<'load' | 'send' | null>(null);
@@ -123,7 +123,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   const options = [{ value: '*', label: 'Every session' }, ...orderSessions(sessions ?? [], order).map((sess) => {
     const notes = applyAll(viewNotes(sess.done, loaded[sess.path].doc.notes), edits[sess.path]);
     const p = progress(notes); const again = notes.filter(needsReassessing).length;
-    return { value: sess.path, label: `${sess.name}${sess.done ? ' (done folder)' : ''} · ${p.pctDone}% done · ${p.pctVerified}% verified${again ? ` · ${again} to look at again` : ''}` };
+    return { value: sess.path, label: `${sess.name}${sess.done ? ' (done folder)' : ''} · ${p.pctVerified}% finished${p.waiting ? ` · ${p.waiting} waiting for you` : ''}${again ? ` · ${again} to look at again` : ''}` };
   })];
   const shownSessions = sessions ? (which === '*' ? sessions : sessions.filter((x) => x.path === which)) : [];
   const allNotes = shownSessions.flatMap((sess) => applyAll(viewNotes(sess.done, loaded[sess.path].doc.notes), edits[sess.path]));
@@ -153,9 +153,9 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       {msg && <p className="tfb-small tfb-muted" role="status" aria-live="polite">{msg}</p>}
       {busy === 'load' && !sessions && <p className="tfb-small tfb-muted">Reading the notes…</p>}
       {sessions && allNotes.length > 0 && <div className="tfb-progress" role="status">
-        <span><b>{total.pctDone}%</b>{' '}done</span><span className="tfb-bar"><i style={{ width: `${total.pctDone}%` }} /></span>
-        <span><b>{total.pctVerified}%</b>{' '}verified by you</span><span className="tfb-bar"><i data-v="" style={{ width: `${total.pctVerified}%` }} /></span>
-        <span className="tfb-small tfb-muted">{total.done} of {total.relevant} done, {total.verified} verified{allNotes.length > total.relevant ? `, ${allNotes.length - total.relevant} irrelevant` : ''}</span>
+        <span><b>{total.pctAnswered}%</b>{' '}answered by Claude</span><span className="tfb-bar"><i style={{ width: `${total.pctAnswered}%` }} /></span>
+        <span><b>{total.pctVerified}%</b>{' '}finished by you</span><span className="tfb-bar"><i data-v="" style={{ width: `${total.pctVerified}%` }} /></span>
+        <span className="tfb-small tfb-muted">{total.finished} finished · {total.waiting} waiting for your mark · {total.inProgress} in progress{total.unanswered ? ` (${total.unanswered} Claude has not looked at yet)` : ''}{total.irrelevant ? ` · ${total.irrelevant} irrelevant, not counted` : ''}</span>
       </div>}
       {sessions && !items.length && <p className="tfb-small tfb-muted">No notes match.</p>}
       <ol className="tfb-cards">

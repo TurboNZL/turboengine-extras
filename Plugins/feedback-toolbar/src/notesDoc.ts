@@ -1,7 +1,7 @@
 /**
  * Reads and writes a feedback session's `notes.md` (the file the toolbar uploads and the assistant works from) without losing
  * anything: every line that is not a numbered note is kept as it is, and a note keeps its number, its page and its "(on …)"
- * element. The assistant's marks: ✅ done · 🟡 partly done or not confirmed on a real device · ⬜ not done yet · none = not looked at.
+ * element. The assistant's marks: ✅ done · 🟡 partly done · ⬜ not done · none = not looked at yet. (Partly always means it is not confirmed; there is no separate "unconfirmed" mark.)
  *
  * The owner's own mark sits right after the assistant's, as `[owner: done]`, `[owner: partly]` or `[owner: not done]`, and only
  * on a note the assistant marked ✅ or 🟡. The two never overwrite each other: the app only ever changes the owner's mark (and
@@ -34,7 +34,7 @@
 
 export type Mark = '✅' | '🟡' | '⬜' | '';
 export const MARKS: { mark: Mark; label: string }[] = [
-  { mark: '✅', label: 'Done' }, { mark: '🟡', label: 'Partly / unconfirmed' }, { mark: '⬜', label: 'Not done' }, { mark: '', label: 'Not looked at' },
+  { mark: '✅', label: 'Done' }, { mark: '🟡', label: 'Partly done' }, { mark: '⬜', label: 'Not done' }, { mark: '', label: 'Not looked at' },
 ];
 
 export type OwnerMark = '' | 'done' | 'partly' | 'not done' | 'irrelevant';
@@ -224,16 +224,36 @@ export function tally(notes: Note[]): Tally {
   return t;
 }
 
-/** Really finished: the owner says done (or that it no longer matters), or the assistant says ✅ and the owner has not said otherwise. */
-export const finished = (n: Pick<Note, 'mark' | 'owner'> & { reopened?: boolean }) => (n.owner === 'done' && !n.reopened) || n.owner === 'irrelevant' || (n.mark === '✅' && n.owner === '');
+type Judged = Pick<Note, 'mark' | 'owner'> & { reopened?: boolean };
 
-/** Done and verified as shares of the notes that still matter (notes marked irrelevant are left out of both). */
-export function progress(notes: (Pick<Note, 'mark' | 'owner'> & { reopened?: boolean })[]): { relevant: number; done: number; verified: number; pctDone: number; pctVerified: number } {
+/** Finished: only YOU finish a note: your latest verdict is done and you wrote nothing after it, or you called it irrelevant. */
+export const finished = (n: Judged) => (n.owner === 'done' && !n.reopened) || n.owner === 'irrelevant';
+
+/**
+ * Every note is in exactly one stage:
+ *  - `finished`: see `finished`;
+ *  - `waiting`: Claude says done or partly done and you have not given a verdict on that yet (this is what you mark);
+ *  - `progress`: everything else (Claude has not looked, or says not done, or you said partly / not done / wrote more after done).
+ */
+export type Stage = 'waiting' | 'progress' | 'finished';
+export const stageOf = (n: Judged): Stage => (finished(n) ? 'finished' : (n.mark === '✅' || n.mark === '🟡') && n.owner === '' ? 'waiting' : 'progress');
+
+/**
+ * The shares shown above the cards, counting only notes that still matter (irrelevant ones are left out of every number):
+ * `pctAnswered` = notes Claude has replied to (any mark) or that you finished; `pctVerified` = notes you finished.
+ */
+export function progress(notes: Judged[]): {
+  relevant: number; irrelevant: number; finished: number; waiting: number; inProgress: number; unanswered: number; answered: number;
+  pctAnswered: number; pctVerified: number;
+} {
   const rel = notes.filter((n) => n.owner !== 'irrelevant');
-  const done = rel.filter(finished).length;
-  const verified = rel.filter((n) => n.owner === 'done' && !n.reopened).length;
+  const stages = rel.map(stageOf);
+  const count = (s: Stage) => stages.filter((x) => x === s).length;
+  const fin = count('finished');
+  const unanswered = rel.filter((n) => !finished(n) && n.mark === '').length;
+  const answered = rel.length - unanswered;
   const pct = (x: number) => (rel.length ? Math.round((x / rel.length) * 100) : 100);
-  return { relevant: rel.length, done, verified, pctDone: pct(done), pctVerified: pct(verified) };
+  return { relevant: rel.length, irrelevant: notes.length - rel.length, finished: fin, waiting: count('waiting'), inProgress: count('progress'), unanswered, answered, pctAnswered: pct(answered), pctVerified: pct(fin) };
 }
 
 /** Session folders of one app in the feedback repo (names like 2026-12-14-2103), newest first, or oldest first. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { applyEdits, finished, needsReassessing, progress, parseContext, parseNotes, parseWindow, sessionFolders, tally, writeNotes } from '../src/notesDoc.ts';
-import { orderSessions, passes } from '../src/boardPure.ts';
+import { applyEdits, finished, stageOf, needsReassessing, progress, parseContext, parseNotes, parseWindow, sessionFolders, tally, writeNotes } from '../src/notesDoc.ts';
+import { FILTERS, orderSessions, passes, readFilter } from '../src/boardPure.ts';
+const n2 = (mark: '✅' | '🟡' | '⬜' | '', owner: '' | 'done' | 'partly' | 'not done' | 'irrelevant') => ({ mark, owner });
 
 const SAMPLE = `# Feedback for TurboMusic
 
@@ -82,27 +83,31 @@ describe('feedback notes', () => {
     expect(needsReassessing({ mark: '⬜', owner: 'irrelevant' })).toBe(false);
     expect(finished({ mark: '🟡', owner: 'done' })).toBe(true);
     expect(finished({ mark: '', owner: 'irrelevant' })).toBe(true);
-    expect(progress([{ mark: '✅', owner: 'done' }, { mark: '✅', owner: '' }, { mark: '🟡', owner: '' }, { mark: '⬜', owner: 'irrelevant' }]))
-      .toEqual({ relevant: 3, done: 2, verified: 1, pctDone: 67, pctVerified: 33 });
-    expect(needsReassessing({ mark: '✅', owner: '' })).toBe(false);
-    expect(finished({ mark: '✅', owner: '' })).toBe(true);
+    // Claude's ✅ alone never finishes a note: only you do
+    expect(finished({ mark: '✅', owner: '' })).toBe(false);
     expect(finished({ mark: '✅', owner: 'not done' })).toBe(false);
+    expect(needsReassessing({ mark: '✅', owner: '' })).toBe(false);
   });
-  it('filters', () => {
-    const n = (mark: '✅' | '🟡' | '⬜' | '', owner: '' | 'done' | 'partly' | 'not done' | 'irrelevant' = '') => ({ mark, owner });
-    expect(passes('open', n('✅'))).toBe(true);
-    expect(passes('open', n('✅', 'done'))).toBe(false);
-    expect(passes('todo', n('✅'))).toBe(false);
-    expect(passes('todo', n('✅', 'not done'))).toBe(true);
-    expect(passes('todo', n('⬜'))).toBe(true);
-    expect(passes('judge', n('🟡'))).toBe(true);
-    expect(passes('judge', n('🟡', 'partly'))).toBe(false);
-    expect(passes('judge', n('⬜'))).toBe(false);
-    expect(passes('open', n('⬜', 'irrelevant'))).toBe(false);
-    expect(passes('irrelevant', n('⬜', 'irrelevant'))).toBe(true);
-    expect(passes('reassess', n('🟡', 'done'))).toBe(false);
-    expect(passes('reassess', n('✅', 'partly'))).toBe(true);
-    expect(passes('none', n(''))).toBe(true);
+  it('every note is in exactly one stage; the four lists follow it', () => {
+    const n = (mark: '✅' | '🟡' | '⬜' | '', owner: '' | 'done' | 'partly' | 'not done' | 'irrelevant' = '', reopened = false) => ({ mark, owner, reopened });
+    // waiting for your mark: Claude says done or partly and you have not judged it
+    expect(stageOf(n('✅'))).toBe('waiting'); expect(stageOf(n('🟡'))).toBe('waiting');
+    // in progress: Claude has not looked, or says not done, or you disagreed / wrote more after done
+    expect(stageOf(n(''))).toBe('progress'); expect(stageOf(n('⬜'))).toBe('progress');
+    expect(stageOf(n('✅', 'not done'))).toBe('progress'); expect(stageOf(n('✅', 'partly'))).toBe('progress'); expect(stageOf(n('🟡', 'partly'))).toBe('progress');
+    expect(stageOf(n('✅', 'done', true))).toBe('progress');
+    // finished: you said done (nothing after it) or irrelevant, whatever Claude said
+    expect(stageOf(n('✅', 'done'))).toBe('finished'); expect(stageOf(n('', 'done'))).toBe('finished'); expect(stageOf(n('⬜', 'irrelevant'))).toBe('finished');
+    const all = [n('✅'), n('🟡'), n(''), n('⬜'), n('✅', 'not done'), n('✅', 'done'), n('⬜', 'irrelevant'), n('✅', 'done', true)];
+    for (const x of all) expect((['waiting', 'progress', 'finished'] as const).filter((f) => passes(f, x))).toHaveLength(1);
+    for (const x of all) expect(passes('all', x)).toBe(true);
+    expect(FILTERS.map((f) => f.value)).toEqual(['waiting', 'progress', 'finished', 'all']);
+    expect(readFilter('judge')).toBe('waiting'); expect(readFilter('open')).toBe('waiting'); expect(readFilter('finished')).toBe('finished');
+  });
+  it('the two shares differ and say what is missing', () => {
+    const p = progress([n2('✅', 'done'), n2('✅', ''), n2('🟡', ''), n2('', ''), n2('⬜', ''), n2('✅', 'not done'), n2('⬜', 'irrelevant')]);
+    expect(p).toEqual({ relevant: 6, irrelevant: 1, finished: 1, waiting: 2, inProgress: 3, unanswered: 1, answered: 5, pctAnswered: 83, pctVerified: 17 });
+    expect(progress([])).toMatchObject({ pctAnswered: 100, pctVerified: 100 });
   });
   it('lists session folders newest or oldest first', () => {
     const names = [{ name: '2026-12-10-2354', type: 'dir' }, { name: 'done', type: 'dir' }, { name: '2026-12-14-2103', type: 'dir' }, { name: 'README.md', type: 'file' }, { name: 'debug-2026-12-10-190534', type: 'dir' }];
