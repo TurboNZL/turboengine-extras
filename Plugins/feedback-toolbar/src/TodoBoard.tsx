@@ -85,7 +85,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
         // always start from what is on GitHub now, so Claude's marks and follow-ups written meanwhile are kept
         for (let attempt = 0; ; attempt++) {
           const cur = await getText(repo.owner, repo.repo, `${path}/notes.md`, token);
-          const { doc, missing, refused } = applyEdits(parseNotes(cur.text), e);
+          const { doc, missing, refused } = applyEdits(parseNotes(cur.text), e, (app.version ?? '').replace(/^v/, ''));
           const text = writeNotes(doc);
           if (missing.length) problems.push(`${name}: ${missing.length} note${missing.length === 1 ? '' : 's'} no longer in the file (${missing.join(', ')}), not sent`);
           if (refused.length) problems.push(`${name}: Claude took back its "done" on ${refused.join(', ')}, so your mark there was not sent`);

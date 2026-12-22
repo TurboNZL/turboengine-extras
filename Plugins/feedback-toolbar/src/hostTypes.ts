@@ -19,6 +19,8 @@ export interface HostApp {
   appearance(): Record<string, string>;
   preview(path: string, look: Record<string, string>): { url: string; notes: string[] };
   embedded: boolean;
+  /** The build of the app the owner is looking at (the release version), when it knows it; stamped on the owner's marks. */
+  version?: string;
 }
 
 export interface PluginHost {

@@ -66,3 +66,14 @@ describe('done folder', () => {
     expect(progress(viewNotes(true, [mk('')]) as never).pctVerified).toBe(100);
   });
 });
+
+describe('build tag', () => {
+  it('writes and reads the app build next to the owner mark', () => {
+    const file = ['## /a', '', '1. ✅ Text', '   ↳ claude 2026-12-22 ✅: done'].join('\n');
+    const out = applyEdits(parseNotes(file), { '/a#1': { owner: 'done', ownerDate: '2026-12-22' } }, '2026.12.144');
+    const text = writeNotes(out.doc);
+    expect(text).toContain('↳ owner 2026-12-22 v2026.12.144 [done]:');
+    const back = parseNotes(text).notes[0];
+    expect(back.followups.at(-1)).toMatchObject({ who: 'owner', build: '2026.12.144', verdict: 'done' });
+  });
+});

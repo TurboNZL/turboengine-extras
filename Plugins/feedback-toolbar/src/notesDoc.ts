@@ -56,6 +56,8 @@ export interface Followup {
   /** YYYY-MM-DD, or '' when the file did not say. */
   date: string;
   text: string;
+  /** The app build the owner was looking at (`↳ owner 2026-12-22 v2026.12.144 [done]:`), when the app told the plugin. */
+  build?: string;
   /** The assistant's mark carried by this follow-up (`↳ claude 2026-12-15 🟡: …`). */
   mark?: Mark;
   /** The owner's verdict carried by this follow-up (`↳ owner 2026-12-16 [not done]:`). */
@@ -94,7 +96,7 @@ export interface NotesDoc { lines: Line[]; notes: Note[]; pages: PageInfo[] }
 const NOTE = /^(\d+)\.\s(.*)$/;
 const MARK = /^(✅|🟡|⬜)️?\s*/u;
 const OWNER = /^\[owner:\s*(done|partly|not done|irrelevant)\]\s*/i;
-const FOLLOW = /^\s+↳\s*(owner|claude)\b\s*(\d{4}-\d{2}-\d{2})?\s*(✅|🟡|⬜|\[(?:done|partly|not done|irrelevant)\])?️?\s*:\s*(.*)$/iu;
+const FOLLOW = /^\s+↳\s*(owner|claude)\b\s*(\d{4}-\d{2}-\d{2})?(?:\s+v([\w.+-]+))?\s*(✅|🟡|⬜|\[(?:done|partly|not done|irrelevant)\])?️?\s*:\s*(.*)$/iu;
 
 function carried(who: Who, tag: string | undefined): { mark?: Mark; verdict?: OwnerMark } {
   if (!tag) return {};
@@ -145,7 +147,7 @@ export function parseNotes(md: string): NotesDoc {
     while (i + 1 < src.length && src[i + 1].trim() !== '' && !NOTE.test(src[i + 1]) && !/^#/.test(src[i + 1])) {
       const next = src[++i];
       const f = FOLLOW.exec(next);
-      if (f) { followups.push({ who: f[1].toLowerCase() as Who, date: f[2] ?? '', text: f[4], ...carried(f[1].toLowerCase() as Who, f[3]), raw: [next] }); continue; }
+      if (f) { followups.push({ who: f[1].toLowerCase() as Who, date: f[2] ?? '', ...(f[3] ? { build: f[3] } : {}), text: f[5], ...carried(f[1].toLowerCase() as Who, f[4]), raw: [next] }); continue; }
       const last = followups[followups.length - 1];
       if (last && /^\s{4,}/.test(next)) { last.text += `\n${next.trim()}`; last.raw!.push(next); continue; }
       body += `\n${next}`;
@@ -170,7 +172,7 @@ export const followupLines = (f: Followup): string[] => {
   if (f.raw) return f.raw;
   const [first, ...rest] = f.text.trim().replace(/\r\n/g, '\n').split('\n').map((l) => l.trim()).filter((l, i) => l || i === 0);
   const tag = f.who === 'claude' ? (f.mark ? ` ${f.mark}` : '') : f.verdict ? ` [${f.verdict}]` : '';
-  return [`   ↳ ${f.who}${f.date ? ` ${f.date}` : ''}${tag}:${first ? ` ${first}` : ''}`, ...rest.map((l) => `     ${l}`)];
+  return [`   ↳ ${f.who}${f.date ? ` ${f.date}` : ''}${f.build ? ` v${f.build}` : ''}${tag}:${first ? ` ${first}` : ''}`, ...rest.map((l) => `     ${l}`)];
 };
 
 export const noteLine = (n: Note) => [
@@ -191,7 +193,7 @@ export interface NoteEdit { owner?: OwnerMark; /** the day the verdict was given
  * mark on a note the assistant has since marked ⬜ or left unmarked is not written and is reported in `refused` (the assistant
  * took the claim back, so there is nothing to judge).
  */
-export function applyEdits(doc: NotesDoc, edits: Record<string, NoteEdit>): { doc: NotesDoc; missing: string[]; refused: string[] } {
+export function applyEdits(doc: NotesDoc, edits: Record<string, NoteEdit>, build = ''): { doc: NotesDoc; missing: string[]; refused: string[] } {
   const byKey = new Map(doc.notes.map((n) => [n.key, n]));
   const missing: string[] = [];
   const refused: string[] = [];
@@ -201,10 +203,10 @@ export function applyEdits(doc: NotesDoc, edits: Record<string, NoteEdit>): { do
     const verdictFollowups: Followup[] = [];
     if (e.owner && e.owner !== n.owner) {
       // a verdict is a new event on the thread, never a replacement of an older one
-      if (ownerCanMark(n.mark, e.owner)) verdictFollowups.push({ who: 'owner', date: /^\d{4}-\d{2}-\d{2}$/.test(e.ownerDate ?? '') ? e.ownerDate! : '', text: '', verdict: e.owner });
+      if (ownerCanMark(n.mark, e.owner)) verdictFollowups.push({ who: 'owner', date: /^\d{4}-\d{2}-\d{2}$/.test(e.ownerDate ?? '') ? e.ownerDate! : '', ...(build ? { build } : {}), text: '', verdict: e.owner });
       else refused.push(k);
     }
-    const add = (e.add ?? []).filter((a) => a && typeof a.text === 'string' && a.text.trim()).map((a): Followup => ({ who: 'owner', date: /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : '', text: a.text.trim() }));
+    const add = (e.add ?? []).filter((a) => a && typeof a.text === 'string' && a.text.trim()).map((a): Followup => ({ who: 'owner', date: /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : '', ...(build ? { build } : {}), text: a.text.trim() }));
     const followups = [...n.followups, ...verdictFollowups, ...add];
     changed.set(k, { ...n, followups, ...derive(n.head ?? { mark: n.mark, owner: n.owner }, followups) });
   }
