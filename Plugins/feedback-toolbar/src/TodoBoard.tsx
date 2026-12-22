@@ -1,7 +1,7 @@
 /**
  * The assistant's to-do list, as it really is: the numbered notes of each feedback session in the feedback repo, with the
  * assistant's marks (read-only here) and your own mark beside each. You can mark work the assistant says is done or partly done
- * as done, partly done or not actually done; a mark of yours that disagrees tells the next session to look at that note again.
+ * as done, partly done or not done; a mark of yours that disagrees tells the next session to look at that note again.
  * "Send marks" writes the notes.md files back to the repo. Edits wait on this device until they are sent.
  */
 import * as React from 'react';
@@ -13,7 +13,7 @@ import { getText, listDir, putText, GitHubError } from './github.ts';
 import { Icon } from './icons.tsx';
 import { MiniView, type MiniTarget } from './MiniView.tsx';
 import {
-  applyEdits, needsReassessing, OWNER_MARKS, ownerCanMark, parseNotes, progress, sessionFolders, writeNotes,
+  applyEdits, needsReassessing, OWNER_MARKS, ownerCanMark, parseNotes, progress, resolved, sessionFolders, writeNotes,
   type Note, type NoteEdit, type NotesDoc,
 } from './notesDoc.ts';
 import { FILTERS, MARK_WORDS, markKind, orderSessions, passes, readFilter, viewNotes, type Filter, type Order } from './boardPure.ts';
@@ -57,9 +57,8 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
     try {
       const top = await listDir(repo.owner, repo.repo, app.slug, token);
       const open = sessionFolders(top).map((name) => ({ path: `${app.slug}/${name}`, name, done: false }));
-      let done: SessionRef[] = [];
-      if (top.some((e) => e.name === 'done' && e.type === 'dir')) done = sessionFolders(await listDir(repo.owner, repo.repo, `${app.slug}/done`, token)).map((name) => ({ path: `${app.slug}/done/${name}`, name, done: true }));
-      const all = [...open, ...done];
+      // a `done/` folder is finished work: it is not read or listed (it only cluttered the sessions you are still working through)
+      const all = open;
       const got: Record<string, Loaded> = {};
       await Promise.all(all.map(async (sess) => {
         try { const f = await getText(repo.owner, repo.repo, `${sess.path}/notes.md`, token); got[sess.path] = { doc: parseNotes(f.text), sha: f.sha }; }
@@ -104,9 +103,11 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
     if (sent.length && !problems.length) ctx.toast('Sent to the feedback repo.');
   }
 
+  // a session whose every note is finished is not listed (unless you have unsent marks on it, so it does not vanish under your hand)
+  const active = React.useMemo(() => (sessions ?? []).filter((x) => !resolved(loaded[x.path].doc.notes) || !!edits[x.path]), [sessions, loaded, edits]);
   const items = React.useMemo((): Item[] => {
     if (!sessions) return [];
-    const list = orderSessions(which === '*' ? sessions : sessions.filter((x) => x.path === which), order);
+    const list = orderSessions(which === '*' ? active : active.filter((x) => x.path === which), order);
     return list.flatMap((sess) => {
       const doc = loaded[sess.path].doc; const e = edits[sess.path] ?? {};
       return viewNotes(sess.done, doc.notes).map((orig): Item => {
@@ -116,16 +117,16 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       // a note you just changed stays in view even when it no longer matches the filter, until it is sent
       }).filter((it) => passes(filter, it.note) || it.note.edited);
     });
-  }, [sessions, loaded, edits, which, filter, order]);
+  }, [sessions, active, loaded, edits, which, filter, order]);
 
   if (!repo || !token) return <p className="tfb-small tfb-muted">Fill in the repository and a GitHub token above (Contents: read and write on that repository) to see the notes and send your marks.</p>;
 
-  const options = [{ value: '*', label: 'Every session' }, ...orderSessions(sessions ?? [], order).map((sess) => {
+  const options = [{ value: '*', label: 'Every session' }, ...orderSessions(active, order).map((sess) => {
     const notes = applyAll(viewNotes(sess.done, loaded[sess.path].doc.notes), edits[sess.path]);
     const p = progress(notes); const again = notes.filter(needsReassessing).length;
-    return { value: sess.path, label: `${sess.name}${sess.done ? ' (done folder)' : ''} · ${p.pctVerified}% finished${p.waiting ? ` · ${p.waiting} waiting for you` : ''}${again ? ` · ${again} to look at again` : ''}` };
+    return { value: sess.path, label: `${sess.name} · ${p.pctVerified}% finished${p.waiting ? ` · ${p.waiting} waiting for you` : ''}${again ? ` · ${again} to look at again` : ''}` };
   })];
-  const shownSessions = sessions ? (which === '*' ? sessions : sessions.filter((x) => x.path === which)) : [];
+  const shownSessions = which === '*' ? active : active.filter((x) => x.path === which);
   const allNotes = shownSessions.flatMap((sess) => applyAll(viewNotes(sess.done, loaded[sess.path].doc.notes), edits[sess.path]));
   const total = progress(allNotes);
 
@@ -155,7 +156,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       {sessions && allNotes.length > 0 && <div className="tfb-progress" role="status">
         <span><b>{total.pctAnswered}%</b>{' '}answered by Claude</span><span className="tfb-bar"><i style={{ width: `${total.pctAnswered}%` }} /></span>
         <span><b>{total.pctVerified}%</b>{' '}finished by you</span><span className="tfb-bar"><i data-v="" style={{ width: `${total.pctVerified}%` }} /></span>
-        <span className="tfb-small tfb-muted">{total.finished} finished · {total.waiting} waiting for your mark · {total.inProgress} in progress{total.unanswered ? ` (${total.unanswered} Claude has not looked at yet)` : ''}{total.irrelevant ? ` · ${total.irrelevant} irrelevant, not counted` : ''}</span>
+        <span className="tfb-small tfb-muted">{total.finished} finished{total.irrelevant ? ` (${total.irrelevant} of them irrelevant)` : ''} · {total.waiting} waiting for your mark · {total.inProgress} in progress{total.unanswered ? ` (${total.unanswered} Claude has not looked at yet)` : ''}</span>
       </div>}
       {sessions && !items.length && <p className="tfb-small tfb-muted">No notes match.</p>}
       <ol className="tfb-cards">
@@ -200,7 +201,7 @@ function NoteCard({ item, showSession, open, onEdit }: { item: Item; showSession
     <li className="tfb-page tfb-stack" data-edited={n.edited || undefined}>
       <div className="tfb-row">
         <span className="tfb-num">{n.n}.</span>
-        <span className="tfb-where" title={page.page}>{showSession && <span className="tfb-muted">{s.name}{s.done ? ' (done)' : ''} · </span>}<span className="tfb-mono">{page.page}</span></span>
+        <span className="tfb-where" title={page.page}>{showSession && <span className="tfb-muted">{s.name} · </span>}<span className="tfb-mono">{page.page}</span></span>
         {canOpen && <button className="btn btn-ghost tfb-tight" onClick={() => open('live')} title="Look at this page in a small window, drawn with the look the note was made with"><Icon name="open" size={14} />Open page</button>}
         {page.image && <button className="btn btn-ghost tfb-tight" onClick={() => open('shot')} title="The picture taken when the note was made, with your marks drawn in"><Icon name="image" size={14} />Screenshot</button>}
       </div>
@@ -208,14 +209,14 @@ function NoteCard({ item, showSession, open, onEdit }: { item: Item; showSession
       {n.on && <p className="tfb-small tfb-muted tfb-mono">on {n.on}</p>}
       {(n.followups.length > 0 || n.pending.length > 0) && <ul className="tfb-follow">
         {n.followups.map((f, i) => <li key={i}><span className="tfb-small tfb-muted">{f.who === 'owner' ? 'You' : 'Claude'}{f.date ? `, ${f.date}` : ''}</span>
-          {f.mark && <span className="tfb-badge" data-k={markKind(f.mark)} style={{ marginInline: '.35rem' }}>{f.mark} {MARK_WORDS[f.mark]}</span>}
+          {f.mark && <span className="tfb-badge" data-k={markKind(f.mark)} style={{ marginInline: '.35rem' }}>{MARK_WORDS[f.mark]}</span>}
           {f.verdict && <span className="tfb-badge" data-k={f.verdict === 'done' ? 'done' : f.verdict === 'partly' ? 'part' : ''} style={{ marginInline: '.35rem' }}>{OWNER_MARKS.find((m) => m.mark === f.verdict)?.label ?? f.verdict}</span>}
           <span className="tfb-small tfb-muted">:</span> <span className="tfb-pre">{f.text}</span></li>)}
         {n.pending.map((f, i) => <li key={`p${i}`} data-pending=""><span className="tfb-small tfb-muted">You, {f.date} (not sent):</span> <span className="tfb-pre">{f.text}</span>
           <button className="btn btn-ghost tfb-tight" aria-label="Remove this follow-up" onClick={() => onEdit({ add: n.pending.filter((_, j) => j !== i) })}><Icon name="x" size={12} /></button></li>)}
       </ul>}
       <div className="tfb-row">
-        <span className="tfb-badge" data-k={markKind(n.mark)} title="Claude's latest mark. Each time Claude works on this note it adds a new one to the thread; the older ones stay.">{n.mark ? `${n.mark} ` : ''}Claude: {MARK_WORDS[n.mark]}</span>
+        <span className="tfb-badge" data-k={markKind(n.mark)} title="Claude's latest mark. Each time Claude works on this note it adds a new one to the thread; the older ones stay.">Claude: {MARK_WORDS[n.mark]}</span>
         <div role="radiogroup" aria-label={`Your mark for note ${n.n}`} className="tfb-row" style={{ gap: '.25rem' }}>
           <span className="tfb-small tfb-muted">You:</span>
           {OWNER_MARKS.filter((m) => ownerCanMark(n.mark, m.mark)).map((m) => (

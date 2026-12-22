@@ -16,7 +16,7 @@ export const DEFAULT_FILTER: Filter = 'waiting';
 export const readFilter = (v: unknown): Filter => (FILTERS.some((f) => f.value === v) ? (v as Filter) : DEFAULT_FILTER);
 export const passes = (f: Filter, n: Pick<Note, 'mark' | 'owner'> & { reopened?: boolean }) => f === 'all' || stageOf(n) === (f as Stage);
 
-export const MARK_WORDS: Record<Note['mark'], string> = { '✅': 'Done', '🟡': 'Partly done', '⬜': 'Not done', '': 'Not looked at yet' };
+export const MARK_WORDS: Record<Note['mark'], string> = { '✅': '✅ Done', '🟡': '🟡 Partly done', '⬜': '⬜ Not done', '': 'Not looked at yet' };
 export const markKind = (m: Note['mark']) => (m === '✅' ? 'done' : m === '🟡' ? 'part' : '');
 
 /** Sorts session folders by their name (a date and time): newest or oldest first. Open and done/ sessions are mixed by date. */

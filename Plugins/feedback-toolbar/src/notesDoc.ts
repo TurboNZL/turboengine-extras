@@ -33,14 +33,16 @@
  */
 
 export type Mark = '✅' | '🟡' | '⬜' | '';
+/** One vocabulary for every mark, everywhere it is shown: the symbol and the words together. Claude: Done, Partly done, Not done. You: the same three, plus Irrelevant. */
 export const MARKS: { mark: Mark; label: string }[] = [
-  { mark: '✅', label: 'Done' }, { mark: '🟡', label: 'Partly done' }, { mark: '⬜', label: 'Not done' }, { mark: '', label: 'Not looked at' },
+  { mark: '✅', label: '✅ Done' }, { mark: '🟡', label: '🟡 Partly done' }, { mark: '⬜', label: '⬜ Not done' }, { mark: '', label: 'Not looked at yet' },
 ];
 
 export type OwnerMark = '' | 'done' | 'partly' | 'not done' | 'irrelevant';
 export const OWNER_MARKS: { mark: OwnerMark; label: string }[] = [
-  { mark: 'done', label: 'Done' }, { mark: 'partly', label: 'Partly done' }, { mark: 'not done', label: 'Not actually done' }, { mark: 'irrelevant', label: 'Irrelevant' },
+  { mark: 'done', label: '✅ Done' }, { mark: 'partly', label: '🟡 Partly done' }, { mark: 'not done', label: '⬜ Not done' }, { mark: 'irrelevant', label: '🚫 Irrelevant' },
 ];
+export const ownerWords = (m: OwnerMark) => OWNER_MARKS.find((x) => x.mark === m)?.label ?? '';
 /** The owner judges work the assistant says it did (fully or partly); "irrelevant" can go on any note. */
 export const ownerCanMark = (assistant: Mark, owner: OwnerMark = 'done') => owner === '' || owner === 'irrelevant' || assistant === '✅' || assistant === '🟡';
 /**
@@ -239,22 +241,24 @@ export type Stage = 'waiting' | 'progress' | 'finished';
 export const stageOf = (n: Judged): Stage => (finished(n) ? 'finished' : (n.mark === '✅' || n.mark === '🟡') && n.owner === '' ? 'waiting' : 'progress');
 
 /**
- * The shares shown above the cards, counting only notes that still matter (irrelevant ones are left out of every number):
- * `pctAnswered` = notes Claude has replied to (any mark) or that you finished; `pctVerified` = notes you finished.
+ * The shares shown above the cards. An irrelevant note counts as finished (it stopped mattering, so it is closed), and is also counted on its own.
+ * `pctAnswered` = notes Claude has replied to (any mark) or that are finished; `pctVerified` = finished notes.
  */
 export function progress(notes: Judged[]): {
-  relevant: number; irrelevant: number; finished: number; waiting: number; inProgress: number; unanswered: number; answered: number;
+  total: number; irrelevant: number; finished: number; waiting: number; inProgress: number; unanswered: number; answered: number;
   pctAnswered: number; pctVerified: number;
 } {
-  const rel = notes.filter((n) => n.owner !== 'irrelevant');
-  const stages = rel.map(stageOf);
+  const stages = notes.map(stageOf);
   const count = (s: Stage) => stages.filter((x) => x === s).length;
   const fin = count('finished');
-  const unanswered = rel.filter((n) => !finished(n) && n.mark === '').length;
-  const answered = rel.length - unanswered;
-  const pct = (x: number) => (rel.length ? Math.round((x / rel.length) * 100) : 100);
-  return { relevant: rel.length, irrelevant: notes.length - rel.length, finished: fin, waiting: count('waiting'), inProgress: count('progress'), unanswered, answered, pctAnswered: pct(answered), pctVerified: pct(fin) };
+  const unanswered = notes.filter((n) => !finished(n) && n.mark === '').length;
+  const answered = notes.length - unanswered;
+  const pct = (x: number) => (notes.length ? Math.round((x / notes.length) * 100) : 100);
+  return { total: notes.length, irrelevant: notes.filter((n) => n.owner === 'irrelevant').length, finished: fin, waiting: count('waiting'), inProgress: count('progress'), unanswered, answered, pctAnswered: pct(answered), pctVerified: pct(fin) };
 }
+
+/** A session whose every note is finished (done with nothing after it, or irrelevant): nothing left to do, so the board does not list it. */
+export const resolved = (notes: Judged[]) => notes.length > 0 && notes.every(finished);
 
 /** Session folders of one app in the feedback repo (names like 2026-12-14-2103), newest first, or oldest first. */
 export function sessionFolders(names: { name: string; type: string }[], order: 'newest' | 'oldest' = 'newest'): string[] {

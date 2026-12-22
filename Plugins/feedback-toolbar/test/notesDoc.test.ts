@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyEdits, finished, stageOf, needsReassessing, progress, parseContext, parseNotes, parseWindow, sessionFolders, tally, writeNotes } from '../src/notesDoc.ts';
-import { FILTERS, orderSessions, passes, readFilter } from '../src/boardPure.ts';
+import { MARKS, OWNER_MARKS, ownerWords, resolved, applyEdits, finished, stageOf, needsReassessing, progress, parseContext, parseNotes, parseWindow, sessionFolders, tally, writeNotes } from '../src/notesDoc.ts';
+import { FILTERS, MARK_WORDS, orderSessions, passes, readFilter } from '../src/boardPure.ts';
 const n2 = (mark: '✅' | '🟡' | '⬜' | '', owner: '' | 'done' | 'partly' | 'not done' | 'irrelevant') => ({ mark, owner });
 
 const SAMPLE = `# Feedback for TurboMusic
@@ -106,8 +106,18 @@ describe('feedback notes', () => {
   });
   it('the two shares differ and say what is missing', () => {
     const p = progress([n2('✅', 'done'), n2('✅', ''), n2('🟡', ''), n2('', ''), n2('⬜', ''), n2('✅', 'not done'), n2('⬜', 'irrelevant')]);
-    expect(p).toEqual({ relevant: 6, irrelevant: 1, finished: 1, waiting: 2, inProgress: 3, unanswered: 1, answered: 5, pctAnswered: 83, pctVerified: 17 });
+    // an irrelevant note is closed: it counts as finished (and is also counted on its own)
+    expect(p).toEqual({ total: 7, irrelevant: 1, finished: 2, waiting: 2, inProgress: 3, unanswered: 1, answered: 6, pctAnswered: 86, pctVerified: 29 });
     expect(progress([])).toMatchObject({ pctAnswered: 100, pctVerified: 100 });
+    // a session with nothing left to do is not listed
+    expect(resolved([n2('✅', 'done'), n2('', 'irrelevant')])).toBe(true);
+    expect(resolved([n2('✅', 'done'), n2('✅', '')])).toBe(false);
+    expect(resolved([])).toBe(false);
+  });
+  it('one vocabulary: symbol and words together, the same on both sides', () => {
+    expect(MARKS.map((m) => m.label)).toEqual(['✅ Done', '🟡 Partly done', '⬜ Not done', 'Not looked at yet']);
+    expect(OWNER_MARKS.map((m) => m.label)).toEqual(['✅ Done', '🟡 Partly done', '⬜ Not done', '🚫 Irrelevant']);
+    expect(MARK_WORDS['✅']).toBe('✅ Done'); expect(ownerWords('not done')).toBe('⬜ Not done');
   });
   it('lists session folders newest or oldest first', () => {
     const names = [{ name: '2026-12-10-2354', type: 'dir' }, { name: 'done', type: 'dir' }, { name: '2026-12-14-2103', type: 'dir' }, { name: 'README.md', type: 'file' }, { name: 'debug-2026-12-10-190534', type: 'dir' }];

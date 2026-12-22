@@ -125,7 +125,7 @@ function Page({ ctx }: { ctx: PluginContext }) {
     </Section>
     <Section title="Recordings"><RecordingsPanel ctx={ctx} /></Section>
     <Section title="Notes and marks">
-      <p className="tfb-small tfb-muted">Every note you have sent, one card each, with Claude's mark (✅ done, 🟡 partly done, ⬜ not done). Your notes and Claude's marks cannot be changed here. Where Claude says a note is done or partly done, add your own mark: done, partly done, not actually done or irrelevant; when it disagrees, the next session looks at that note again. "Waiting for your mark" is what needs you, "In progress" is what Claude still has to do, "Finished" is what you closed. Add a follow-up to say more about any note. <span className="tfb-mono">Open page</span> shows the page in a small window with the look the note was made with; <span className="tfb-mono">Screenshot</span> shows the picture taken then, and Compare puts the two side by side.</p>
+      <p className="tfb-small tfb-muted">Every note you have sent, one card each, with Claude's mark (✅ Done, 🟡 Partly done, ⬜ Not done). Your notes and Claude's marks cannot be changed here. Where Claude says a note is done or partly done, add your own mark: ✅ Done, 🟡 Partly done, ⬜ Not done or 🚫 Irrelevant; when it disagrees, the next session looks at that note again. "Waiting for your mark" is what needs you, "In progress" is what Claude still has to do, "Finished" is what you closed. Add a follow-up to say more about any note. <span className="tfb-mono">Open page</span> shows the page in a small window with the look the note was made with; <span className="tfb-mono">Screenshot</span> shows the picture taken then, and Compare puts the two side by side.</p>
       <TodoBoard ctx={ctx} />
     </Section>
   </>;

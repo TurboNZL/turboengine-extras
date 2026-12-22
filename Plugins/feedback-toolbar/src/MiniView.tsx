@@ -11,7 +11,7 @@ import { getBlob } from './github.ts';
 import { Icon } from './icons.tsx';
 import { getText } from './github.ts';
 import { MARK_WORDS } from './boardPure.ts';
-import { parseContext, parseWindow, type Note } from './notesDoc.ts';
+import { ownerWords, parseContext, parseWindow, type Note } from './notesDoc.ts';
 import type { PluginContext } from './hostTypes.ts';
 import { addFrame } from './frameCopy.ts';
 
@@ -117,7 +117,7 @@ export function MiniView({ target, repo, token, ctx, onClose }: { target: MiniTa
       {mode === 'compare' && <span className="tfb-small tfb-muted">Left: now. Right: when the note was made.</span>}
     </div>
     {target.note && <div className="tfb-mini-note">
-      <p className="tfb-small tfb-muted">Note {target.note.n} · Claude: {MARK_WORDS[target.note.mark]}{target.note.owner ? ` · You: ${target.note.owner}` : ''}{spot ? ' · the ring shows where it was left' : ''}</p>
+      <p className="tfb-small tfb-muted">Note {target.note.n} · Claude: {MARK_WORDS[target.note.mark]}{target.note.owner ? ` · You: ${ownerWords(target.note.owner)}` : ''}{spot ? ' · the ring shows where it was left' : ''}</p>
       <p className="tfb-note-text">{target.note.text}</p>
       {target.note.followups.map((f, i) => <p key={i} className="tfb-small"><span className="tfb-muted">{f.who === 'owner' ? 'You' : 'Claude'}{f.date ? `, ${f.date}` : ''}:</span> <span className="tfb-pre">{f.text}</span></p>)}
     </div>}
