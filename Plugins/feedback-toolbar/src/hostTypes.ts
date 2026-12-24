@@ -19,6 +19,8 @@ export interface HostApp {
   appearance(): Record<string, string>;
   preview(path: string, look: Record<string, string>): { url: string; notes: string[] };
   embedded: boolean;
+  /** A picture of the window as a data address when the app can take one itself (else null); optional. */
+  capture?(): Promise<string | null>;
   /** The build of the app the owner is looking at (the release version), when it knows it; stamped on the owner's marks. */
   version?: string;
 }

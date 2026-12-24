@@ -67,11 +67,33 @@ const inView = (n: HTMLElement) => {
   if (!r.width && !r.height) return true; // display: contents and the like: its children decide
   return r.bottom >= 0 && r.right >= 0 && r.top <= innerHeight && r.left <= innerWidth;
 };
+/** A picture with no file (an empty `src` reads as the page's own address) made the whole shot fail: it was fetched as an image and got a web page. */
+const drawable = (n: HTMLElement) => !(n instanceof HTMLImageElement && !(n.complete && n.naturalWidth > 0));
+/** html-to-image does not see into shadow roots. The ones on screen (an app's player drawn over its page) are drawn as layers of their own. */
+function shadowLayers(el: HTMLElement): { root: HTMLElement; rect: DOMRect }[] {
+  const out: { root: HTMLElement; rect: DOMRect }[] = [];
+  for (const n of el.querySelectorAll<HTMLElement>('*')) {
+    if (!n.shadowRoot) continue;
+    const rect = n.getBoundingClientRect();
+    if (rect.width * rect.height < innerWidth * innerHeight * 0.02 || !inView(n) || getComputedStyle(n).visibility === 'hidden') continue;
+    const root = [...n.shadowRoot.children].find((c): c is HTMLElement => c instanceof HTMLElement && !/^(STYLE|LINK|SCRIPT)$/.test(c.tagName));
+    if (root) out.push({ root, rect });
+  }
+  return out;
+}
+const picture = (src: string) => new Promise<HTMLImageElement>((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('image')); i.src = src; });
 async function capture(el: HTMLElement): Promise<string> {
+  const own = await host().app.capture?.().catch(() => null); // the app can do it better (a native window, video included)
+  if (own) return own;
   const d = document.documentElement.dataset, key = `${d.ui}|${d.theme}|${d.glass}`;
   if (fontCss?.key !== key) fontCss = { key, css: getFontEmbedCSS(el).catch(() => '') };
-  const opts = { pixelRatio: 1, cacheBust: false, filter: inView, imagePlaceholder: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' };
-  return toPng(el, { ...opts, fontEmbedCSS: await fontCss.css });
+  const opts = { pixelRatio: 1, cacheBust: false, filter: (n: HTMLElement) => inView(n) && drawable(n), imagePlaceholder: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', fontEmbedCSS: await fontCss.css };
+  const layers = shadowLayers(el);
+  if (!layers.length) return toPng(el, opts);
+  const c = document.createElement('canvas'); c.width = innerWidth; c.height = innerHeight; const g = c.getContext('2d')!;
+  try { g.drawImage(await picture(await toPng(el, opts)), 0, 0); } catch (e) { console.warn('[feedback] page under the player not drawn', e); }
+  for (const l of layers) g.drawImage(await picture(await toPng(l.root, opts)), l.rect.left, l.rect.top);
+  return c.toDataURL('image/png');
 }
 
 function activate(ctx: PluginContext) {
