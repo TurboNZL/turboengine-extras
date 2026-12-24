@@ -124,7 +124,7 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
   const options = [{ value: '*', label: 'Every session' }, ...orderSessions(active, order).map((sess) => {
     const notes = applyAll(viewNotes(sess.done, loaded[sess.path].doc.notes), edits[sess.path]);
     const p = progress(notes); const again = notes.filter(needsReassessing).length;
-    return { value: sess.path, label: `${sess.name} · ${p.pctVerified}% finished${p.waiting ? ` · ${p.waiting} waiting for you` : ''}${again ? ` · ${again} to look at again` : ''}` };
+    return { value: sess.path, label: `${sess.name} · ${[p.waiting ? `${p.waiting} waiting for you` : '', p.inProgress ? `${p.inProgress} left for Claude` : ''].filter(Boolean).join(' · ') || 'finished'}${again ? ` · ${again} to look at again` : ''}` };
   })];
   const shownSessions = which === '*' ? active : active.filter((x) => x.path === which);
   const allNotes = shownSessions.flatMap((sess) => applyAll(viewNotes(sess.done, loaded[sess.path].doc.notes), edits[sess.path]));
@@ -154,9 +154,9 @@ export function TodoBoard({ ctx }: { ctx: PluginContext }) {
       {msg && <p className="tfb-small tfb-muted" role="status" aria-live="polite">{msg}</p>}
       {busy === 'load' && !sessions && <p className="tfb-small tfb-muted">Reading the notes…</p>}
       {sessions && allNotes.length > 0 && <div className="tfb-progress" role="status">
-        <span><b>{total.pctAnswered}%</b>{' '}answered by Claude</span><span className="tfb-bar"><i style={{ width: `${total.pctAnswered}%` }} /></span>
-        <span><b>{total.pctVerified}%</b>{' '}finished by you</span><span className="tfb-bar"><i data-v="" style={{ width: `${total.pctVerified}%` }} /></span>
-        <span className="tfb-small tfb-muted">{total.finished} finished{total.irrelevant ? ` (${total.irrelevant} of them irrelevant)` : ''} · {total.waiting} waiting for your mark · {total.inProgress} in progress{total.unanswered ? ` (${total.unanswered} Claude has not looked at yet)` : ''}</span>
+        <span><b>{total.pctClaude}%</b>{' '}done by Claude</span><span className="tfb-bar"><i style={{ width: `${total.pctClaude}%` }} /></span>
+        <span><b>{total.pctMarked}%</b>{' '}marked by you</span><span className="tfb-bar"><i data-v="" style={{ width: `${total.pctMarked}%` }} /></span>
+        <span className="tfb-small tfb-muted">{total.finished} finished{total.irrelevant ? ` (${total.irrelevant} of them irrelevant)` : ''} · {total.waiting} waiting for your mark · {total.inProgress} left for Claude{total.unanswered ? ` (${total.unanswered} not looked at yet)` : ''}</span>
       </div>}
       {sessions && !items.length && <p className="tfb-small tfb-muted">No notes match.</p>}
       <ol className="tfb-cards">

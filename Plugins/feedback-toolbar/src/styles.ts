@@ -36,7 +36,8 @@ const css = `
 .tfb-mini header .tfb-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:.8rem}
 .tfb-seg{display:inline-flex;gap:2px}
 .tfb-seg .btn{padding:.25rem .55rem;font-size:.75rem}
-.tfb-stage{position:relative;overflow:hidden;border-radius:calc(var(--radius) * .5);background:hsl(var(--bg));border:1px solid hsl(var(--line))}
+.tfb-stagewrap{flex:0 0 auto;display:flex;justify-content:center}
+.tfb-stage{position:relative;overflow:hidden;box-sizing:content-box;flex:0 0 auto;border-radius:calc(var(--radius) * .5);background:hsl(var(--bg));border:1px solid hsl(var(--line))}
 .tfb-inner{position:absolute;left:0;top:0;transform-origin:0 0}
 .tfb-inner iframe{border:0;display:block;width:100%;height:100%;background:hsl(var(--bg))}
 .tfb-layer{position:absolute;inset:0;overflow:hidden}

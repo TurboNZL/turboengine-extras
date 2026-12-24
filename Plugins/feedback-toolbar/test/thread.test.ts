@@ -63,7 +63,7 @@ describe('done folder', () => {
     const v = viewNotes(true, [mk(''), mk('not done')]) as { owner: string }[];
     expect(v.map((x) => x.owner)).toEqual(['done', 'not done']);
     expect(viewNotes(false, [mk('')]).map((x) => (x as { owner: string }).owner)).toEqual(['']);
-    expect(progress(viewNotes(true, [mk('')]) as never).pctVerified).toBe(100);
+    expect(progress(viewNotes(true, [mk('')]) as never).pctClaude).toBe(100);
   });
 });
 

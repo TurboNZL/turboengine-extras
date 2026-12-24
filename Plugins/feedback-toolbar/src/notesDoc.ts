@@ -242,11 +242,12 @@ export const stageOf = (n: Judged): Stage => (finished(n) ? 'finished' : (n.mark
 
 /**
  * The shares shown above the cards. An irrelevant note counts as finished (it stopped mattering, so it is closed), and is also counted on its own.
- * `pctAnswered` = notes Claude has replied to (any mark) or that are finished; `pctVerified` = finished notes.
+ * Every note that is not finished is somebody's turn: `waiting` ones are yours, `inProgress` ones are Claude's (also the ones you marked partly or not done: you did your part).
+ * `pctMarked` = the share you have nothing left to do on; `pctClaude` = the share Claude has nothing left to do on.
  */
 export function progress(notes: Judged[]): {
   total: number; irrelevant: number; finished: number; waiting: number; inProgress: number; unanswered: number; answered: number;
-  pctAnswered: number; pctVerified: number;
+  pctMarked: number; pctClaude: number;
 } {
   const stages = notes.map(stageOf);
   const count = (s: Stage) => stages.filter((x) => x === s).length;
@@ -254,7 +255,7 @@ export function progress(notes: Judged[]): {
   const unanswered = notes.filter((n) => !finished(n) && n.mark === '').length;
   const answered = notes.length - unanswered;
   const pct = (x: number) => (notes.length ? Math.round((x / notes.length) * 100) : 100);
-  return { total: notes.length, irrelevant: notes.filter((n) => n.owner === 'irrelevant').length, finished: fin, waiting: count('waiting'), inProgress: count('progress'), unanswered, answered, pctAnswered: pct(answered), pctVerified: pct(fin) };
+  return { total: notes.length, irrelevant: notes.filter((n) => n.owner === 'irrelevant').length, finished: fin, waiting: count('waiting'), inProgress: count('progress'), unanswered, answered, pctMarked: pct(notes.length - count('waiting')), pctClaude: pct(notes.length - count('progress')) };
 }
 
 /** A session whose every note is finished (done with nothing after it, or irrelevant): nothing left to do, so the board does not list it. */

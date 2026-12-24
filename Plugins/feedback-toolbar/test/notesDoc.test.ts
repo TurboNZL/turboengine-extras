@@ -107,8 +107,8 @@ describe('feedback notes', () => {
   it('the two shares differ and say what is missing', () => {
     const p = progress([n2('✅', 'done'), n2('✅', ''), n2('🟡', ''), n2('', ''), n2('⬜', ''), n2('✅', 'not done'), n2('⬜', 'irrelevant')]);
     // an irrelevant note is closed: it counts as finished (and is also counted on its own)
-    expect(p).toEqual({ total: 7, irrelevant: 1, finished: 2, waiting: 2, inProgress: 3, unanswered: 1, answered: 6, pctAnswered: 86, pctVerified: 29 });
-    expect(progress([])).toMatchObject({ pctAnswered: 100, pctVerified: 100 });
+    expect(p).toEqual({ total: 7, irrelevant: 1, finished: 2, waiting: 2, inProgress: 3, unanswered: 1, answered: 6, pctMarked: 71, pctClaude: 57 });
+    expect(progress([])).toMatchObject({ pctMarked: 100, pctClaude: 100 });
     // a session with nothing left to do is not listed
     expect(resolved([n2('✅', 'done'), n2('', 'irrelevant')])).toBe(true);
     expect(resolved([n2('✅', 'done'), n2('✅', '')])).toBe(false);
